@@ -20,11 +20,17 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.11.0
+
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
 
       - name: Verify tag matches package version
         shell: pwsh
@@ -36,7 +42,7 @@ jobs:
           }
 
       - name: Install dependencies
-        run: npm ci --ignore-scripts
+        run: pnpm install --frozen-lockfile --ignore-scripts --config.node-linker=hoisted
 
       - name: Install Electron runtime
         run: node node_modules/electron/install.js
@@ -45,16 +51,16 @@ jobs:
         run: node -e "const Database = require('better-sqlite3'); const db = new Database(':memory:'); db.close();"
 
       - name: Typecheck
-        run: npm run typecheck
+        run: pnpm run typecheck
 
       - name: Test
-        run: npm test
+        run: pnpm test
 
       - name: Lint
-        run: npm run lint
+        run: pnpm run lint
 
       - name: Build Windows installer
-        run: npm run package:win
+        run: pnpm run package:win
 
       - name: Generate SHA-256 checksum
         shell: pwsh
