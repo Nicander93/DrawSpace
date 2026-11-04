@@ -10,16 +10,13 @@ import {
   Settings2,
   Sparkles
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { WindowControls } from "../components/WindowControls";
 import { useWorkspaceStore } from "../stores/workspaceStore";
 import { useAppCloseHandler } from "../features/lifecycle/AppCloseContext";
 import { useTheme } from "../features/theme/ThemeContext";
-import type { AiSettings } from "@shared/types";
-import { aiSettingsSchema } from "@shared/schemas";
-
-type AiSettingsStatus = "idle" | "loading" | "testing" | "saving" | "success" | "error";
+import { AiSettingsPanel } from "../features/ai/components/AiSettingsPanel";
 type SettingsCategory = "general" | "ai";
 
 export function SettingsPage() {
@@ -27,65 +24,6 @@ export function SettingsPage() {
   const { workspace, chooseWorkspace } = useWorkspaceStore();
   const { preference, fontSize, setPreference, setFontSize } = useTheme();
   const [activeCategory, setActiveCategory] = useState<SettingsCategory>("general");
-  const [aiSettings, setAiSettings] = useState<AiSettings | null>(null);
-  const [aiStatus, setAiStatus] = useState<AiSettingsStatus>("loading");
-  const [aiMessage, setAiMessage] = useState<string | null>(null);
-
-  useEffect(() => {
-    void window.desktopApi.ai.getSettings().then((settings) => {
-      setAiSettings(settings);
-      setAiStatus("idle");
-    }).catch((error) => {
-      setAiStatus("error");
-      setAiMessage(error instanceof Error ? error.message : "读取 AI 设置失败");
-    });
-  }, []);
-
-  const updateAiSetting = <K extends keyof AiSettings>(key: K, value: AiSettings[K]): void => {
-    setAiSettings((current) => current ? { ...current, [key]: value } : current);
-    setAiStatus("idle");
-    setAiMessage(null);
-  };
-
-  const saveAiSettings = async (): Promise<void> => {
-    if (!aiSettings) return;
-    const parsed = aiSettingsSchema.safeParse(aiSettings);
-    if (!parsed.success) {
-      setAiStatus("error");
-      setAiMessage(parsed.error.issues[0]?.message ?? "AI 设置不正确");
-      return;
-    }
-    setAiStatus("saving");
-    try {
-      const saved = await window.desktopApi.ai.saveSettings(parsed.data);
-      setAiSettings(saved);
-      setAiStatus("success");
-      setAiMessage("AI 设置已保存");
-    } catch (error) {
-      setAiStatus("error");
-      setAiMessage(error instanceof Error ? error.message : "保存 AI 设置失败");
-    }
-  };
-
-  const testAiConnection = async (): Promise<void> => {
-    if (!aiSettings) return;
-    const parsed = aiSettingsSchema.safeParse(aiSettings);
-    if (!parsed.success) {
-      setAiStatus("error");
-      setAiMessage(parsed.error.issues[0]?.message ?? "AI 设置不正确");
-      return;
-    }
-    setAiStatus("testing");
-    try {
-      const result = await window.desktopApi.ai.testConnection(parsed.data);
-      setAiStatus(result.success ? "success" : "error");
-      setAiMessage(result.message);
-    } catch (error) {
-      setAiStatus("error");
-      setAiMessage(error instanceof Error ? error.message : "连接测试失败");
-    }
-  };
-
   useAppCloseHandler((request) =>
     window.desktopApi.lifecycle.respondToClose({ requestId: request.requestId, decision: "proceed" })
   );
@@ -132,36 +70,7 @@ export function SettingsPage() {
           {activeCategory === "ai" && <section className="settings-section--ai">
             <h2>AI</h2>
             <p>通过本地或兼容 OpenAI API 的模型，将自然语言转换为可编辑 Mermaid 图表。</p>
-            {aiSettings && (
-              <div className="ai-settings-form">
-                <label className="field">
-                  <span>模型服务地址</span>
-                  <input value={aiSettings.baseUrl} onChange={(event) => updateAiSetting("baseUrl", event.target.value)} placeholder="http://127.0.0.1:1234/v1" />
-                  <small>支持本地服务和兼容 OpenAI API 的远程服务，例如 http://127.0.0.1:1234/v1。</small>
-                </label>
-                <label className="field">
-                  <span>模型名称</span>
-                  <input value={aiSettings.model} onChange={(event) => updateAiSetting("model", event.target.value)} placeholder="ornith-1.0-9b" />
-                </label>
-                <label className="field">
-                  <span>视觉模型</span>
-                  <input value={aiSettings.visionModel ?? ""} onChange={(event) => updateAiSetting("visionModel", event.target.value || undefined)} placeholder="例如：支持图片输入的模型名称" />
-                  <small>用于截图理解和选区外观参考。未配置时仍可正常使用文本生成，但截图和选区外观功能不可用。</small>
-                </label>
-                <details className="ai-settings-advanced">
-                  <summary>高级设置</summary>
-                  <div>
-                    <label className="field"><span>Temperature</span><input type="number" min="0" max="2" step="0.1" value={aiSettings.temperature} onChange={(event) => updateAiSetting("temperature", Number(event.target.value))} /></label>
-                    <label className="field"><span>超时时间（毫秒）</span><input type="number" min="5000" max="300000" step="1000" value={aiSettings.timeoutMs} onChange={(event) => updateAiSetting("timeoutMs", Number(event.target.value))} /></label>
-                  </div>
-                </details>
-                <div className="settings-actions">
-                  <button className="button" type="button" onClick={() => void testAiConnection()} disabled={aiStatus === "testing" || aiStatus === "saving"}>{aiStatus === "testing" ? "正在测试…" : "测试连接"}</button>
-                  <button className="button button--primary" type="button" onClick={() => void saveAiSettings()} disabled={aiStatus === "testing" || aiStatus === "saving"}>{aiStatus === "saving" ? "正在保存…" : "保存"}</button>
-                </div>
-                {aiMessage && <p className={`settings-status settings-status--${aiStatus}`}>{aiMessage}</p>}
-              </div>
-            )}
+            <AiSettingsPanel />
           </section>}
 
           {activeCategory === "general" && <>

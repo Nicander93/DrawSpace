@@ -8,22 +8,12 @@ export interface ChatMessage {
 
 const trimTrailingSlash = (value: string): string => value.replace(/\/+$/, "");
 const chatCompletionsUrl = (baseUrl: string): string => `${trimTrailingSlash(baseUrl)}/chat/completions`;
-const modelsUrl = (baseUrl: string): string => `${trimTrailingSlash(baseUrl)}/models`;
+export type AiRequestSettings = AiSettings & { apiKey?: string };
 
 export class OpenAiCompatibleClient {
   constructor(private readonly logger?: AppLogger) {}
 
-  async listModels(settings: AiSettings): Promise<string[]> {
-    const data = await this.requestJson(settings, modelsUrl(settings.baseUrl), { method: "GET" });
-    if (!data || typeof data !== "object" || !Array.isArray((data as { data?: unknown }).data)) {
-      throw new Error("模型服务返回格式不兼容");
-    }
-    return (data as { data: unknown[] }).data
-      .map((item) => (item && typeof item === "object" && typeof (item as { id?: unknown }).id === "string" ? (item as { id: string }).id : ""))
-      .filter(Boolean);
-  }
-
-  async complete(settings: AiSettings, messages: ChatMessage[]): Promise<string> {
+  async complete(settings: AiRequestSettings, messages: ChatMessage[]): Promise<string> {
     if (!settings.model.trim()) throw new Error("请先配置模型名称");
     const data = await this.requestJson(settings, chatCompletionsUrl(settings.baseUrl), {
       method: "POST",
@@ -40,14 +30,23 @@ export class OpenAiCompatibleClient {
     return text;
   }
 
-  private async requestJson(settings: AiSettings, url: string, init: RequestInit): Promise<unknown> {
+  private async requestJson(settings: AiRequestSettings, url: string, init: RequestInit): Promise<unknown> {
+    const headers = new Headers(init.headers);
+    if (settings.apiKey) {
+      const target = new URL(url);
+      if (target.protocol !== "https:" && !["localhost", "127.0.0.1", "[::1]"].includes(target.hostname)) {
+        throw new Error("远程模型服务使用 API Key 时必须配置 HTTPS 地址");
+      }
+      headers.set("Authorization", `Bearer ${settings.apiKey}`);
+    }
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), settings.timeoutMs);
     try {
-      const response = await fetch(url, { ...init, signal: controller.signal });
+      const response = await fetch(url, { ...init, headers, redirect: settings.apiKey ? "error" : "follow", signal: controller.signal });
       if (!response.ok) {
         const detail = await this.readErrorMessage(response);
-        throw new Error(this.httpError(response.status, detail));
+        const safeDetail = settings.apiKey ? detail?.replaceAll(settings.apiKey, "[已隐藏]") : detail;
+        throw new Error(this.httpError(response.status, safeDetail));
       }
       try {
         return await response.json();
@@ -89,12 +88,12 @@ export class OpenAiCompatibleClient {
   }
 
   private httpError(status: number, detail?: string): string {
-    if (detail && /does not support image input|image input is not supported/i.test(detail)) {
-      return "当前视觉模型不支持图片输入，请更换支持视觉能力的模型";
+    if (detail && /does not support image|image input is not supported|does not support vision|image_url is only supported/i.test(detail)) {
+      return "当前模型不支持图片输入，请在 AI 设置中切换到支持图片的连接";
     }
-    if (status === 401 || status === 403) return "模型服务拒绝访问";
+    if (status === 401 || status === 403) return "模型服务拒绝访问，请检查 API Key 和模型权限";
     if (status === 404) return "模型接口地址不正确";
-    if (status === 429) return "模型服务请求过于频繁";
+    if (status === 429) return "模型服务请求受限，请检查使用额度或稍后重试";
     if (status >= 500) return "模型服务内部错误";
     if (detail) return `模型服务请求失败：${detail}`;
     return `模型服务请求失败（HTTP ${status}）`;
@@ -104,7 +103,7 @@ export class OpenAiCompatibleClient {
     if (error instanceof Error && error.message.startsWith("模型")) return error.message;
     if (error instanceof Error && error.name === "AbortError") return "模型响应超时";
     if (error instanceof TypeError || (error instanceof Error && /fetch|connect|ECONNREFUSED/i.test(error.message))) {
-      return "无法连接本地模型服务，请确认服务已启动";
+      return "无法连接模型服务，请检查服务地址和网络";
     }
     return error instanceof Error ? error.message : "模型服务请求失败";
   }

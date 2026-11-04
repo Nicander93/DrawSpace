@@ -60,34 +60,7 @@ describe("AiConversationService", () => {
     expect(updates.at(-1)?.status).toBe("ready");
   });
 
-  it("rejects image requests when no vision model is configured", async () => {
-    const session = {
-      id: "11111111-1111-4111-8111-111111111111",
-      workspaceId: "22222222-2222-4222-8222-222222222222",
-      turns: []
-    } as unknown as AiSessionDetail;
-    const repository = {
-      getSession: vi.fn(() => session),
-      createTurn: vi.fn()
-    };
-    const service = new AiConversationService(
-      repository as never,
-      { get: vi.fn(async () => settings) } as never,
-      { complete: vi.fn() } as never,
-      {} as never,
-      new AiPromptBuilder()
-    );
-
-    await expect(service.generateTurn({
-      sessionId: session.id,
-      prompt: "根据截图生成流程图",
-      mode: "reference_image",
-      images: [{ fileName: "flow.png", mimeType: "image/png", data: new ArrayBuffer(8) }]
-    })).rejects.toThrow("当前未配置视觉模型");
-    expect(repository.createTurn).not.toHaveBeenCalled();
-  });
-
-  it("uses the configured vision model only for image requests", async () => {
+  it("uses the current connection model for image requests", async () => {
     const session = {
       id: "11111111-1111-4111-8111-111111111111",
       workspaceId: "22222222-2222-4222-8222-222222222222",
@@ -114,7 +87,7 @@ describe("AiConversationService", () => {
     const attachment = { id: "attachment-1" };
     const service = new AiConversationService(
       repository as never,
-      { get: vi.fn(async () => ({ ...settings, visionModel: "vision-model" })) } as never,
+      { get: vi.fn(async () => settings) } as never,
       client as never,
       {
         saveImage: vi.fn(async () => attachment),
@@ -130,9 +103,9 @@ describe("AiConversationService", () => {
       images: [{ fileName: "flow.png", mimeType: "image/png", data: new ArrayBuffer(8) }]
     });
 
-    expect(repository.createTurn).toHaveBeenCalledWith(expect.objectContaining({ modelName: "vision-model" }));
+    expect(repository.createTurn).toHaveBeenCalledWith(expect.objectContaining({ modelName: settings.model }));
     await vi.waitFor(() => expect(client.complete).toHaveBeenCalledWith(
-      expect.objectContaining({ model: "vision-model" }),
+      expect.objectContaining({ model: settings.model }),
       expect.any(Array)
     ));
   });

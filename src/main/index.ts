@@ -7,6 +7,7 @@ import {
   BrowserWindow,
   dialog,
   ipcMain,
+  safeStorage,
   Menu,
   net,
   nativeImage,
@@ -227,7 +228,7 @@ const initializeApplication = async (): Promise<void> => {
     thumbnailService,
     logger
   );
-  const aiSettingsService = new AiSettingsService(userDataPath, logger);
+  const aiSettingsService = new AiSettingsService(userDataPath, logger, safeStorage);
   const aiClient = new OpenAiCompatibleClient(logger);
   const aiDiagramService = new AiDiagramService(aiSettingsService, aiClient, logger);
   database.aiConversations.markInterruptedTurns();

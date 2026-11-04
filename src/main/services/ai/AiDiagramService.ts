@@ -1,11 +1,12 @@
 import type {
   AiConnectionTestResult,
-  AiSettings,
+  AiConnectionInput,
+  AiConnectionSettings,
   GenerateMermaidRequest,
   GenerateMermaidResult,
   RepairMermaidRequest
 } from "@shared/types";
-import { aiSettingsSchema } from "@shared/schemas";
+
 import type { AppLogger } from "../AppLogger";
 import { AiSettingsService } from "./AiSettingsService";
 import { extractMermaidContent } from "./mermaidResponse";
@@ -32,15 +33,15 @@ export class AiDiagramService {
     private readonly logger?: AppLogger
   ) {}
 
-  getSettings(): Promise<AiSettings> { return this.settingsService.get(); }
-  saveSettings(settings: AiSettings): Promise<AiSettings> { return this.settingsService.save(aiSettingsSchema.parse(settings)); }
+  getSettings(): Promise<AiConnectionSettings> { return this.settingsService.getSettings(); }
+  saveSettings(update: unknown): Promise<AiConnectionSettings> { return this.settingsService.save(update); }
 
-  async testConnection(overrideSettings?: AiSettings): Promise<AiConnectionTestResult> {
-    const settings = overrideSettings ? aiSettingsSchema.parse(overrideSettings) : await this.settingsService.get();
+  async testConnection(connection: AiConnectionInput): Promise<AiConnectionTestResult> {
     const startedAt = Date.now();
     try {
-      const models = await this.client.listModels(settings);
-      return { success: true, message: models.length ? `连接成功，检测到模型：${models.join("、")}` : "连接成功，但服务没有返回模型列表", latencyMs: Date.now() - startedAt, models };
+      const settings = await this.settingsService.resolveConnection(connection);
+      await this.client.complete(settings, [{ role: "user", content: "Reply with OK." }]);
+      return { success: true, message: `连接成功，模型 ${settings.model} 已响应`, latencyMs: Date.now() - startedAt };
     } catch (error) {
       const message = error instanceof Error ? error.message : "连接模型服务失败";
       return { success: false, message, latencyMs: Date.now() - startedAt };

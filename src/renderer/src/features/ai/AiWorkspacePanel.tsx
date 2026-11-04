@@ -70,7 +70,6 @@ export function AiWorkspacePanel({
   const [renameDraft, setRenameDraft] = useState("");
   const [deletingSession, setDeletingSession] = useState<AiSessionSummary | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
-  const [visionModelConfigured, setVisionModelConfigured] = useState(false);
   const draftTimerRef = useRef<number | undefined>(undefined);
   const composerRef = useRef<AiComposerHandle>(null);
   const historyToggleRef = useRef<HTMLButtonElement>(null);
@@ -125,19 +124,6 @@ export function AiWorkspacePanel({
     window.addEventListener("keydown", closeHistoryOnEscape);
     return () => window.removeEventListener("keydown", closeHistoryOnEscape);
   }, [historyOpen, open, panelView]);
-
-  useEffect(() => {
-    if (!open) return;
-    void window.desktopApi.ai.getSettings()
-      .then((settings) => setVisionModelConfigured(Boolean(settings.visionModel?.trim())))
-      .catch(() => setVisionModelConfigured(false));
-  }, [open, panelView]);
-
-  useEffect(() => {
-    if (!visionModelConfigured && pendingSelectionImage) {
-      dispatchComposer({ type: "include-selection-appearance", enabled: false });
-    }
-  }, [pendingSelectionImage, visionModelConfigured]);
 
   useEffect(() => {
     if (!activeSessionId || !workspaceId) return;
@@ -265,10 +251,6 @@ export function AiWorkspacePanel({
   const addFiles = async (files: FileList | File[]): Promise<void> => {
     const file = Array.from(files)[0];
     if (!file) return;
-    if (!visionModelConfigured) {
-      setPanelError("尚未配置视觉模型。截图理解需要支持图片输入的模型，请先前往 AI 设置配置。");
-      return;
-    }
     if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
       setPanelError("只支持 PNG、JPEG 或 WEBP 图片");
       return;
@@ -300,10 +282,6 @@ export function AiWorkspacePanel({
   const send = async (): Promise<void> => {
     const prompt = draft.trim();
     if (!activeSessionId || !prompt || busy) return;
-    if ((pendingImages.length > 0 || pendingSelectionImage) && !visionModelConfigured) {
-      setPanelError("尚未配置视觉模型。截图理解需要支持图片输入的模型，请先前往 AI 设置配置。");
-      return;
-    }
     const selection = pendingSelection ? activeBridge?.getSelectionContext() : undefined;
     if (pendingSelection && !selection) {
       setPanelError("当前没有可参考的选区");
@@ -509,7 +487,6 @@ export function AiWorkspacePanel({
               busy={busy || isGenerating}
               hasDetail={Boolean(detail)}
               selectionAvailable={selectionAvailable}
-              visionModelConfigured={visionModelConfigured}
               pendingSelection={pendingSelection}
               pendingSelectionImage={pendingSelectionImage}
               selectedBaseTurnId={selectedBaseTurnId}
@@ -517,17 +494,10 @@ export function AiWorkspacePanel({
               onDraftChange={updateDraft}
               onSend={() => void send()}
               onAddFiles={(files) => void addFiles(files)}
-              onVisionUnavailable={() =>
-                setPanelError("尚未配置视觉模型。截图理解需要支持图片输入的模型，请先前往 AI 设置配置。")
-              }
               onToggleSelection={() =>
                 dispatchComposer({ type: "use-selection", enabled: !pendingSelection })
               }
               onToggleSelectionImage={() => {
-                if (!visionModelConfigured) {
-                  setPanelError("需要先配置视觉模型");
-                  return;
-                }
                 if (pendingImages.length > 0) {
                   setPanelError("当前一次生成仅支持一张图片");
                   return;

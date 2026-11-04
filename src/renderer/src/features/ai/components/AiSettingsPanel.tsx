@@ -1,155 +1,161 @@
 import { useEffect, useState } from "react";
-import type { AiSettings } from "@shared/types";
-import { aiSettingsSchema } from "@shared/schemas";
-
-type Status = "idle" | "loading" | "testing" | "saving" | "success" | "error";
+import type { AiConnectionInput, AiConnectionSettings, AiConnectionUpdate } from "@shared/types";
+import { aiConnectionInputSchema } from "@shared/schemas";
 
 export function AiSettingsPanel() {
-  const [settings, setSettings] = useState<AiSettings | null>(null);
-  const [status, setStatus] = useState<Status>("loading");
-  const [message, setMessage] = useState<string | null>(null);
+  const [settings, setSettings] = useState<AiConnectionSettings | null>(null);
+  const [draft, setDraft] = useState<AiConnectionInput | null>(null);
+  const [busy, setBusy] = useState<"testing" | "saving" | null>(null);
+  const [notice, setNotice] = useState<{ success: boolean; message: string } | null>(null);
 
   useEffect(() => {
-    void window.desktopApi.ai
-      .getSettings()
-      .then((next) => {
-        setSettings(next);
-        setStatus("idle");
-      })
-      .catch((error: unknown) => {
-        setStatus("error");
-        setMessage(error instanceof Error ? error.message : "读取 AI 设置失败");
-      });
+    void window.desktopApi.ai.getSettings().then((next) => {
+      setSettings(next);
+      setDraft(next.connections.find(({ id }) => id === next.activeId) ?? null);
+    }).catch((error: unknown) => {
+      setNotice({ success: false, message: error instanceof Error ? error.message : "读取 AI 设置失败" });
+    });
   }, []);
 
-  const update = <K extends keyof AiSettings>(key: K, value: AiSettings[K]): void => {
-    setSettings((current) => (current ? { ...current, [key]: value } : current));
-    setStatus("idle");
-    setMessage(null);
-  };
+  if (!settings || !draft) {
+    return <p role="status">{notice?.message ?? "正在加载 AI 设置…"}</p>;
+  }
 
-  const save = async (): Promise<void> => {
-    if (!settings) return;
-    const parsed = aiSettingsSchema.safeParse(settings);
+  const saved = settings.connections.find(({ id }) => id === draft.id);
+  const hasSavedKey = Boolean(saved?.hasApiKey && saved.baseUrl === draft.baseUrl.trim());
+  const dirty = !saved || draft.name !== saved.name || draft.baseUrl !== saved.baseUrl ||
+    draft.model !== saved.model || draft.temperature !== saved.temperature ||
+    draft.timeoutMs !== saved.timeoutMs || draft.apiKey !== undefined;
+
+  function selectConnection(id: string) {
+    const connection = settings?.connections.find((item) => item.id === id);
+    if (connection) setDraft(connection);
+    setNotice(null);
+  }
+
+  function updateDraft(values: Partial<AiConnectionInput>) {
+    setDraft((current) => current ? { ...current, ...values } : current);
+    setNotice(null);
+  }
+
+  async function save(update: AiConnectionUpdate) {
+    setBusy("saving");
+    setNotice(null);
+    try {
+      const next = await window.desktopApi.ai.saveSettings(update);
+      setSettings(next);
+      const id = update.action === "save" ? update.connection.id : next.activeId;
+      setDraft(next.connections.find((connection) => connection.id === id) ?? null);
+      const message = { save: "连接已保存", activate: "已切换当前连接", delete: "连接已删除" }[update.action];
+      setNotice({ success: true, message });
+    } catch (error) {
+      setNotice({ success: false, message: error instanceof Error ? error.message : "更新连接失败" });
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function submitDraft(action: "save" | "test") {
+    const parsed = aiConnectionInputSchema.safeParse(draft);
     if (!parsed.success) {
-      setStatus("error");
-      setMessage(parsed.error.issues[0]?.message ?? "AI 设置不正确");
+      setNotice({ success: false, message: parsed.error.issues[0]?.message ?? "AI 连接配置不正确" });
       return;
     }
-    setStatus("saving");
-    try {
-      const saved = await window.desktopApi.ai.saveSettings(parsed.data);
-      setSettings(saved);
-      setStatus("success");
-      setMessage("AI 设置已保存");
-    } catch (error) {
-      setStatus("error");
-      setMessage(error instanceof Error ? error.message : "保存 AI 设置失败");
-    }
-  };
-
-  const test = async (): Promise<void> => {
-    if (!settings) return;
-    const parsed = aiSettingsSchema.safeParse(settings);
-    if (!parsed.success) {
-      setStatus("error");
-      setMessage(parsed.error.issues[0]?.message ?? "AI 设置不正确");
+    if (action === "save") {
+      await save({ action, connection: parsed.data });
       return;
     }
-    setStatus("testing");
+    setBusy("testing");
+    setNotice(null);
     try {
-      const result = await window.desktopApi.ai.testConnection(parsed.data);
-      setStatus(result.success ? "success" : "error");
-      setMessage(result.message);
+      setNotice(await window.desktopApi.ai.testConnection(parsed.data));
     } catch (error) {
-      setStatus("error");
-      setMessage(error instanceof Error ? error.message : "连接测试失败");
+      setNotice({ success: false, message: error instanceof Error ? error.message : "连接测试失败" });
+    } finally {
+      setBusy(null);
     }
-  };
-
-  if (!settings) {
-    return (
-      <div className="ai-settings-panel">
-        <p className="ai-settings-panel__status">{message ?? "正在加载设置…"}</p>
-      </div>
-    );
   }
 
   return (
     <div className="ai-settings-panel">
-      <h3>AI 设置</h3>
-      <p className="ai-settings-panel__hint">配置本地或兼容 OpenAI API 的模型服务。</p>
-      <label className="field">
-        <span>模型服务地址</span>
-        <input
-          value={settings.baseUrl}
-          onChange={(event) => update("baseUrl", event.target.value)}
-          placeholder="http://127.0.0.1:1234/v1"
-        />
-      </label>
-      <label className="field">
-        <span>模型名称</span>
-        <input
-          value={settings.model}
-          onChange={(event) => update("model", event.target.value)}
-          placeholder="ornith-1.0-9b"
-        />
-      </label>
-      <label className="field">
-        <span>视觉模型</span>
-        <input
-          value={settings.visionModel ?? ""}
-          onChange={(event) => update("visionModel", event.target.value || undefined)}
-          placeholder="例如：支持图片输入的模型名称"
-        />
-        <small>用于截图理解和选区外观参考。未配置时仍可正常使用文本生成，但截图和选区外观功能不可用。</small>
-      </label>
-      <details className="ai-settings-panel__advanced">
-        <summary>高级设置</summary>
-        <div className="ai-settings-panel__advanced-fields">
-          <label className="field">
-            <span>Temperature</span>
-            <input
-              type="number"
-              min="0"
-              max="2"
-              step="0.1"
-              value={settings.temperature}
-              onChange={(event) => update("temperature", Number(event.target.value))}
-            />
-          </label>
-          <label className="field">
-            <span>超时（毫秒）</span>
-            <input
-              type="number"
-              min="5000"
-              max="300000"
-              step="1000"
-              value={settings.timeoutMs}
-              onChange={(event) => update("timeoutMs", Number(event.target.value))}
-            />
-          </label>
+      <fieldset className="ai-settings-panel__form" disabled={busy !== null}>
+        <label className="field">
+          <span>已保存的连接</span>
+          <select value={saved?.id ?? ""} onChange={(event) => selectConnection(event.target.value)}>
+            {!saved && <option value="" disabled>新连接（未保存）</option>}
+            {settings.connections.map(({ id, name }) => (
+              <option key={id} value={id}>{name}{id === settings.activeId ? "（当前）" : ""}</option>
+            ))}
+          </select>
+        </label>
+        <div className="ai-settings-panel__actions">
+          <button className="button button--compact" type="button" onClick={() => {
+            setDraft({ id: crypto.randomUUID(), name: "", baseUrl: "", model: "", temperature: 0.2, timeoutMs: 120_000 });
+            setNotice(null);
+          }}>新建连接</button>
+          {saved && saved.id !== settings.activeId && (
+            <>
+              <button className="button button--compact" type="button" disabled={dirty}
+                onClick={() => void save({ action: "activate", id: saved.id })}>设为当前</button>
+              <button className="button button--compact" type="button" disabled={dirty}
+                onClick={() => void save({ action: "delete", id: saved.id })}>删除连接</button>
+            </>
+          )}
         </div>
-      </details>
-      <div className="ai-settings-panel__actions">
-        <button
-          className="button button--compact"
-          type="button"
-          disabled={status === "testing" || status === "saving"}
-          onClick={() => void test()}
-        >
-          {status === "testing" ? "测试中…" : "测试连接"}
-        </button>
-        <button
-          className="button button--primary button--compact"
-          type="button"
-          disabled={status === "testing" || status === "saving"}
-          onClick={() => void save()}
-        >
-          {status === "saving" ? "保存中…" : "保存"}
-        </button>
-      </div>
-      {message && <p className={`ai-settings-panel__status is-${status}`}>{message}</p>}
+        <label className="field">
+          <span>连接名称</span>
+          <input value={draft.name} onChange={(event) => updateDraft({ name: event.target.value })} placeholder="例如：本地 LM Studio" />
+        </label>
+        <label className="field">
+          <span>模型服务地址</span>
+          <input value={draft.baseUrl} onChange={(event) => updateDraft({ baseUrl: event.target.value })} placeholder="http://127.0.0.1:1234/v1" />
+          <small>填写支持 OpenAI Chat Completions 的基础地址。</small>
+        </label>
+        <label className="field">
+          <span>API Key</span>
+          <input type="password" autoComplete="off" value={draft.apiKey ?? ""}
+            placeholder={hasSavedKey && draft.apiKey === undefined ? "已保存，留空继续使用" : "按服务要求填写"}
+            onChange={(event) => updateDraft({ apiKey: event.target.value || undefined })} />
+          <small>{saved?.hasApiKey && !hasSavedKey ? "地址已修改，请重新填写 API Key。" : "本地免鉴权服务可留空。"}</small>
+        </label>
+        {hasSavedKey && (
+          <div className="ai-settings-panel__actions">
+            <button className="button button--compact" type="button"
+              onClick={() => updateDraft({ apiKey: draft.apiKey === "" ? undefined : "" })}>
+              {draft.apiKey === "" ? "保留已保存的 Key" : "清除已保存的 Key"}
+            </button>
+          </div>
+        )}
+        <label className="field">
+          <span>模型名称</span>
+          <input value={draft.model} onChange={(event) => updateDraft({ model: event.target.value })} placeholder="例如：ornith-1.0-9b" />
+          <small>文本和图片共用此模型。发送图片时请选择支持图片输入的模型。</small>
+        </label>
+        <details className="ai-settings-panel__advanced">
+          <summary>高级设置</summary>
+          <div className="ai-settings-panel__advanced-fields">
+            <label className="field">
+              <span>Temperature</span>
+              <input type="number" min="0" max="2" step="0.1" value={draft.temperature}
+                onChange={(event) => updateDraft({ temperature: Number(event.target.value) })} />
+            </label>
+            <label className="field">
+              <span>超时（毫秒）</span>
+              <input type="number" min="5000" max="300000" step="1000" value={draft.timeoutMs}
+                onChange={(event) => updateDraft({ timeoutMs: Number(event.target.value) })} />
+            </label>
+          </div>
+        </details>
+        <div className="ai-settings-panel__actions">
+          <button className="button button--compact" type="button" onClick={() => void submitDraft("test")}>
+            {busy === "testing" ? "测试中…" : "测试连接"}
+          </button>
+          <button className="button button--primary button--compact" type="button" onClick={() => void submitDraft("save")}>
+            {busy === "saving" ? "保存中…" : "保存"}
+          </button>
+        </div>
+      </fieldset>
+      {notice && <p role="status" className={`ai-settings-panel__status is-${notice.success ? "success" : "error"}`}>{notice.message}</p>}
     </div>
   );
 }

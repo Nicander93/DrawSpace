@@ -1,5 +1,5 @@
 import type {
-  AiSessionDetail, AiSessionSummary, AiTurn, AiSettings, CreateAiSessionRequest, GenerateAiTurnRequest,
+  AiSessionDetail, AiSessionSummary, AiTurn, CreateAiSessionRequest, GenerateAiTurnRequest,
   RepairAiTurnRequest, UpdateAiSessionRequest
 } from "@shared/types";
 import { generateAiTurnRequestSchema, repairAiTurnRequestSchema } from "@shared/schemas";
@@ -8,7 +8,7 @@ import type { AppLogger } from "../AppLogger";
 import { AiSettingsService } from "./AiSettingsService";
 import { AiAttachmentService } from "./AiAttachmentService";
 import { AiPromptBuilder } from "./AiPromptBuilder";
-import { OpenAiCompatibleClient } from "./OpenAiCompatibleClient";
+import { OpenAiCompatibleClient, type AiRequestSettings } from "./OpenAiCompatibleClient";
 import { extractMermaidContent } from "./mermaidResponse";
 
 export type AiTurnUpdatedListener = (turn: AiTurn) => void;
@@ -45,28 +45,16 @@ export class AiConversationService {
     const baseMermaid = request.baseTurnId ? session.turns.find((turn) => turn.id === request.baseTurnId)?.mermaid : undefined;
     if (request.mode === "revise" && !baseMermaid) throw new Error("找不到要修改的 Mermaid 结果");
     const settings = await this.settingsService.get();
-    const modelName = this.resolveModel(settings, Boolean(request.images?.length));
+    const modelName = settings.model;
     const turn = this.repository.createTurn({ sessionId: request.sessionId, baseTurnId: request.baseTurnId, mode: request.mode, prompt: request.prompt, contextJson: JSON.stringify({ selection: request.selection, attachmentIds: [], capturedAt: Date.now() }), modelName });
-    void this.processTurn(turn, request, settings, modelName, baseMermaid, session.id, session.workspaceId);
+    void this.processTurn(turn, request, settings, baseMermaid, session.id, session.workspaceId);
     return turn;
-  }
-
-  private resolveModel(settings: AiSettings, hasImages: boolean): string {
-    if (!hasImages) return settings.model;
-
-    const visionModel = settings.visionModel?.trim();
-    if (!visionModel) {
-      throw new Error("当前未配置视觉模型，请在设置中配置支持图片输入的模型");
-    }
-
-    return visionModel;
   }
 
   private async processTurn(
     turn: AiTurn,
     request: GenerateAiTurnRequest,
-    settings: AiSettings,
-    modelName: string,
+    settings: AiRequestSettings,
     baseMermaid: string | undefined,
     sessionId: string,
     workspaceId: string
@@ -76,7 +64,7 @@ export class AiConversationService {
       this.repository.updateTurnContext(turn.id, JSON.stringify({ selection: request.selection, attachmentIds: attachments.map((attachment) => attachment.id), capturedAt: Date.now() }));
       const imageUrls = await Promise.all(attachments.map((attachment) => this.attachmentService.readDataUrl(attachment)));
       const messages = this.promptBuilder.buildMessages({ mode: request.mode, prompt: request.prompt, selection: request.selection, baseMermaid, images: imageUrls });
-      const rawResponse = await this.client.complete({ ...settings, model: modelName }, messages);
+      const rawResponse = await this.client.complete(settings, messages);
       const mermaid = extractMermaidContent(rawResponse);
       this.repository.completeTurn(turn.id, mermaid);
       this.logger?.info("ai.turn.completed", { sessionId, turnId: turn.id });

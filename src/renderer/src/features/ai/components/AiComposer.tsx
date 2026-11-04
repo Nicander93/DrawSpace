@@ -14,7 +14,7 @@ interface AiComposerProps {
   busy: boolean;
   hasDetail: boolean;
   selectionAvailable: boolean;
-  visionModelConfigured: boolean;
+
   pendingSelection: boolean;
   pendingSelectionImage: boolean;
   selectedBaseTurnId?: string;
@@ -22,7 +22,7 @@ interface AiComposerProps {
   onDraftChange: (value: string) => void;
   onSend: () => void;
   onAddFiles: (files: FileList | File[]) => void;
-  onVisionUnavailable: () => void;
+
   onToggleSelection: () => void;
   onToggleSelectionImage: () => void;
   onClearBase: () => void;
@@ -36,7 +36,7 @@ export const AiComposer = forwardRef<AiComposerHandle, AiComposerProps>(function
     busy,
     hasDetail,
     selectionAvailable,
-    visionModelConfigured,
+
     pendingSelection,
     pendingSelectionImage,
     selectedBaseTurnId,
@@ -44,7 +44,7 @@ export const AiComposer = forwardRef<AiComposerHandle, AiComposerProps>(function
     onDraftChange,
     onSend,
     onAddFiles,
-    onVisionUnavailable,
+
     onToggleSelection,
     onToggleSelectionImage,
     onClearBase,
@@ -169,15 +169,8 @@ export const AiComposer = forwardRef<AiComposerHandle, AiComposerProps>(function
               className="ai-composer__tool"
               type="button"
               aria-label="上传截图生成图表"
-              aria-disabled={!visionModelConfigured}
-              title={visionModelConfigured ? "上传截图生成图表" : "需要先配置视觉模型"}
-              onClick={() => {
-                if (!visionModelConfigured) {
-                  onVisionUnavailable();
-                  return;
-                }
-                fileInputRef.current?.click();
-              }}
+              title="上传截图生成图表"
+              onClick={() => fileInputRef.current?.click()}
               disabled={busy}
             >
               <Paperclip size={16} />
@@ -197,12 +190,8 @@ export const AiComposer = forwardRef<AiComposerHandle, AiComposerProps>(function
                 className={`ai-composer__tool ${pendingSelectionImage ? "is-active" : ""}`}
                 type="button"
                 aria-label="同时参考选区外观"
-                title={!visionModelConfigured
-                  ? "需要先配置视觉模型"
-                  : pendingImages.length > 0
-                    ? "当前一次生成仅支持一张图片"
-                    : "同时参考选区外观"}
-                disabled={busy || !visionModelConfigured || pendingImages.length > 0}
+                title={pendingImages.length > 0 ? "当前一次生成仅支持一张图片" : "同时参考选区外观"}
+                disabled={busy || pendingImages.length > 0}
                 onClick={onToggleSelectionImage}
               >
                 <FileImage size={16} />

@@ -792,15 +792,17 @@
   padding: 18px 16px 20px;
 }
 
-.ai-settings-panel h3 {
-  margin: 0;
-  font-size: 15px;
+.settings-section--ai .ai-settings-panel {
+  padding: 0;
 }
 
-.ai-settings-panel__hint {
+.ai-settings-panel__form {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
   margin: 0;
-  color: var(--muted);
-  font-size: 12px;
+  padding: 0;
+  border: 0;
 }
 
 .ai-settings-panel .field {
@@ -813,7 +815,9 @@
   font-weight: 650;
 }
 
-.ai-settings-panel .field input {
+.ai-settings-panel .field input,
+.ai-settings-panel .field select {
+  min-width: 0;
   min-height: 34px;
   padding: 0 10px;
   border: 1px solid var(--line);
@@ -824,7 +828,8 @@
   font-size: 12px;
 }
 
-.ai-settings-panel .field input:focus {
+.ai-settings-panel .field input:focus,
+.ai-settings-panel .field select:focus {
   outline: none;
   border-color: var(--blue);
 }

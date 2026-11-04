@@ -97,10 +97,21 @@ export const aiSettingsSchema = z.object({
       "模型地址必须使用 HTTP 或 HTTPS"
     ),
   model: z.string().trim().min(1, "模型名称不能为空").max(200),
-  visionModel: z.string().trim().min(1).max(200).optional(),
   temperature: z.number().min(0).max(2),
   timeoutMs: z.number().int().min(5_000).max(300_000)
 });
+
+export const aiConnectionInputSchema = aiSettingsSchema.extend({
+  id: z.string().uuid(),
+  name: z.string().trim().min(1, "连接名称不能为空").max(100),
+  apiKey: z.string().trim().max(4096).refine((value) => /^[\x21-\x7e]*$/.test(value), "API Key 格式不正确").optional()
+});
+
+export const aiConnectionUpdateSchema = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("save"), connection: aiConnectionInputSchema }),
+  z.object({ action: z.literal("activate"), id: z.string().uuid() }),
+  z.object({ action: z.literal("delete"), id: z.string().uuid() })
+]);
 
 export const aiSelectionNodeSchema = z.object({
   alias: z.string().min(1).max(20),

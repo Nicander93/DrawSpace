@@ -120,16 +120,35 @@ export interface AppSettings {
 export interface AiSettings {
   baseUrl: string;
   model: string;
-  visionModel?: string;
   temperature: number;
   timeoutMs: number;
 }
+
+export interface AiConnection extends AiSettings {
+  id: string;
+  name: string;
+  hasApiKey: boolean;
+}
+
+export interface AiConnectionInput extends AiSettings {
+  id: string;
+  name: string;
+  apiKey?: string;
+}
+
+export interface AiConnectionSettings {
+  activeId: string;
+  connections: AiConnection[];
+}
+
+export type AiConnectionUpdate =
+  | { action: "save"; connection: AiConnectionInput }
+  | { action: "activate" | "delete"; id: string };
 
 export interface AiConnectionTestResult {
   success: boolean;
   message: string;
   latencyMs?: number;
-  models?: string[];
 }
 
 export interface AiSelectionNode {
@@ -355,9 +374,9 @@ export interface DesktopApi {
     respondToClose(response: AppCloseResponse): void;
   };
   ai: {
-    getSettings(): Promise<AiSettings>;
-    saveSettings(settings: AiSettings): Promise<AiSettings>;
-    testConnection(settings?: AiSettings): Promise<AiConnectionTestResult>;
+    getSettings(): Promise<AiConnectionSettings>;
+    saveSettings(update: AiConnectionUpdate): Promise<AiConnectionSettings>;
+    testConnection(connection: AiConnectionInput): Promise<AiConnectionTestResult>;
     generateMermaid(request: GenerateMermaidRequest): Promise<GenerateMermaidResult>;
     repairMermaid(request: RepairMermaidRequest): Promise<GenerateMermaidResult>;
     listSessions(workspaceId: string): Promise<AiSessionSummary[]>;
