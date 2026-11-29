@@ -1,4 +1,5 @@
 import { Check, Circle, FileWarning, LoaderCircle, Plus, X } from "lucide-react";
+import { useLayoutEffect, useRef } from "react";
 import type { EditorTab } from "../stores/editorStore";
 
 interface EditorTabsProps {
@@ -20,12 +21,28 @@ const StatusIcon = ({ tab }: { tab: EditorTab }) => {
 };
 
 export function EditorTabs({ tabs, activeDocumentId, onActivate, onClose, onAdd, onReorder, onRename, onContextMenu }: EditorTabsProps) {
+  const activeTabRef = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    activeTabRef.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [activeDocumentId]);
+
   return (
-    <div className="editor-tabs" role="tablist" aria-label="已打开画布">
+    <div
+      className="editor-tabs"
+      role="tablist"
+      aria-label="已打开画布"
+      onWheel={(event) => {
+        const tabsElement = event.currentTarget;
+        if (event.deltaX === 0 && !event.shiftKey) {
+          tabsElement.scrollLeft += event.deltaY * (event.deltaMode === 1 ? 16 : 1);
+        }
+      }}
+    >
       {tabs.map((tab, index) => (
         <button
           className={`editor-tab ${tab.documentId === activeDocumentId ? "is-active" : ""}`}
           key={tab.documentId}
+          ref={tab.documentId === activeDocumentId ? activeTabRef : undefined}
           type="button"
           role="tab"
           aria-selected={tab.documentId === activeDocumentId}

@@ -14,21 +14,33 @@ import { ThemeProvider } from "./features/theme/ThemeContext";
 function AppShell() {
   const location = useLocation();
   const isEditor = location.pathname.startsWith("/editor/");
+  const isSettings = location.pathname === "/settings";
+  const isWorkspace = !isEditor && !isSettings;
+  const [hasOpenedSettings, setHasOpenedSettings] = useState(isSettings);
+
+  useEffect(() => {
+    if (isSettings) setHasOpenedSettings(true);
+  }, [isSettings]);
 
   return (
     <div className="app-shell-surfaces">
       <section
-        className={`app-shell-surface ${!isEditor ? "is-visible" : ""}`}
-        inert={isEditor ? true : undefined}
+        className={`app-shell-surface ${isWorkspace ? "is-visible" : ""}`}
+        inert={!isWorkspace}
       >
-        <WorkspacePage visible={!isEditor} />
+        <WorkspacePage visible={isWorkspace} />
       </section>
       <section
         className={`app-shell-surface ${isEditor ? "is-visible" : ""}`}
-        inert={!isEditor ? true : undefined}
+        inert={!isEditor}
       >
         <EditorWorkspacePage visible={isEditor} />
       </section>
+      {(hasOpenedSettings || isSettings) && (
+        <section className={`app-shell-surface ${isSettings ? "is-visible" : ""}`} inert={!isSettings}>
+          <SettingsPage />
+        </section>
+      )}
     </div>
   );
 }
@@ -72,7 +84,7 @@ export default function App() {
       <Routes>
         <Route path="/" element={<AppShell />} />
         <Route path="/editor/:documentId" element={<AppShell />} />
-        <Route path="/settings" element={<SettingsPage />} />
+        <Route path="/settings" element={<AppShell />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
       {recoveryItems.length > 0 && (

@@ -41,6 +41,7 @@ export function WorkspaceSidebar({ activeFilter, onFilterChange }: WorkspaceSide
             type="button"
             key={filter}
             className={activeFilter === filter ? "is-active" : ""}
+            aria-current={activeFilter === filter ? "page" : undefined}
             onClick={() => onFilterChange(filter)}
           >
             <Icon size={18} strokeWidth={1.8} />

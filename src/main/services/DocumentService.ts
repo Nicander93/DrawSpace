@@ -265,7 +265,7 @@ export class DocumentService {
   }
 
   async trash(documentId: string): Promise<void> {
-    const document = this.requireDocument(documentId);
+    const document = this.requireActiveDocument(documentId);
     const provider = this.workspaceService.getStorageProvider();
     const trashPath = `${WORKSPACE_META_DIR}/trash/${document.id}-${basename(document.relativePath)}`;
     await provider.move(document.relativePath, trashPath);
@@ -273,7 +273,7 @@ export class DocumentService {
   }
 
   async hasRestoreConflict(documentId: string): Promise<boolean> {
-    const document = this.requireDocument(documentId);
+    const document = this.requireActiveDocument(documentId);
     if (!document.isDeleted || !document.originalRelativePath) {
       throw new Error("该画布不在回收站中");
     }
@@ -286,7 +286,7 @@ export class DocumentService {
     documentId: string,
     conflictStrategy?: "rename" | "overwrite"
   ): Promise<CanvasDocument> {
-    const document = this.requireDocument(documentId);
+    const document = this.requireActiveDocument(documentId);
     if (!document.isDeleted || !document.originalRelativePath) {
       throw new Error("该画布不在回收站中");
     }
@@ -298,6 +298,7 @@ export class DocumentService {
     }
     let targetPath = document.originalRelativePath;
     if (hasConflict && conflictStrategy === "rename") {
+      this.requireActiveDocument(documentId);
       targetPath = await this.getAvailablePath(
         originalDirectory === "." ? "" : originalDirectory,
         basename(document.originalRelativePath, ".excalidraw"),
@@ -315,12 +316,15 @@ export class DocumentService {
         await this.thumbnailService.delete(conflictDocument.id);
       }
     }
-    await provider.move(document.relativePath, targetPath);
-    return this.database.restoreFromTrash(documentId, targetPath);
+    await provider.move(document.relativePath, targetPath, { overwrite: false });
+    const restoredName = targetPath === document.originalRelativePath
+      ? document.name
+      : basename(targetPath, ".excalidraw");
+    return this.database.restoreFromTrash(documentId, targetPath, restoredName);
   }
 
   async deletePermanently(documentId: string): Promise<void> {
-    const document = this.requireDocument(documentId);
+    const document = this.requireActiveDocument(documentId);
     if (!document.isDeleted) {
       throw new Error("只能永久删除回收站中的画布");
     }
@@ -331,14 +335,15 @@ export class DocumentService {
   }
 
   async emptyTrash(): Promise<void> {
-    const trashDocuments = this.list({
-      filter: "trash",
-      limit: 200,
-      offset: 0
-    }).documents;
-    for (const document of trashDocuments) {
-      await this.deletePermanently(document.id);
-    }
+    const workspace = this.workspaceService.requireActiveWorkspace();
+    const pageSize = 200;
+    let batch: CanvasDocument[];
+    do {
+      batch = this.database.listDocuments(workspace.id, { filter: "trash", limit: pageSize, offset: 0 }).documents;
+      for (const document of batch) {
+        await this.deletePermanently(document.id);
+      }
+    } while (batch.length === pageSize);
   }
 
   async import(fileName: string, fileData: Uint8Array): Promise<CanvasDocument> {
@@ -496,6 +501,14 @@ export class DocumentService {
     const document = this.database.getDocument(documentId);
     if (!document) {
       throw new Error("找不到画布文件");
+    }
+    return document;
+  }
+
+  private requireActiveDocument(documentId: string): CanvasDocument {
+    const document = this.requireDocument(documentId);
+    if (document.workspaceId !== this.workspaceService.requireActiveWorkspace().id) {
+      throw new Error("画布不在当前工作区");
     }
     return document;
   }

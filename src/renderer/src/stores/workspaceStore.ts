@@ -64,6 +64,9 @@ export function getNextSelectedDocumentIds(
 const getErrorMessage = (error: unknown): string =>
   error instanceof Error ? error.message : "操作失败，请稍后重试";
 
+let latestRefresh = 0;
+let loadedQuery: string | undefined;
+
 export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   workspace: null,
   documents: [],
@@ -111,6 +114,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
         selectedDocumentIds: [],
         anchorDocumentId: null,
         search: "",
+        pageNum: 1,
         error: null
       });
       await get().refresh();
@@ -126,7 +130,9 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     if (!workspace?.isAvailable) {
       return;
     }
-    set({ loading: true, error: null });
+    const query = JSON.stringify([workspace.id, filter, search, sort, pageNum, pageSize]);
+    const requestId = ++latestRefresh;
+    set({ loading: query !== loadedQuery, error: null });
     try {
       const [result, directories] = await Promise.all([
         window.desktopApi.documents.list({
@@ -138,6 +144,8 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
         }),
         window.desktopApi.workspace.listDirectories()
       ]);
+      if (requestId !== latestRefresh || workspace !== get().workspace) return;
+      loadedQuery = query;
       set({
         documents: result.documents,
         directories,
@@ -145,7 +153,12 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
         loading: false
       });
     } catch (error) {
-      set({ loading: false, error: getErrorMessage(error) });
+      if (requestId !== latestRefresh || workspace !== get().workspace) return;
+      set({
+        ...(query !== loadedQuery ? { documents: [], directories: [], total: 0 } : {}),
+        loading: false,
+        error: getErrorMessage(error)
+      });
     }
   },
 

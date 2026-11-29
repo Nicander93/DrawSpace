@@ -46,6 +46,9 @@ test("AI workspace saves and switches named connections and uses one model for t
 
     const documentId = await page.evaluate(async () => {
       const created = await window.desktopApi.documents.create();
+      const workspaceId = created.document.workspaceId;
+      await window.desktopApi.ai.createSession({ workspaceId, title: "另一个对话" });
+      await window.desktopApi.ai.createSession({ workspaceId, title: "草稿验证" });
       return created.document.id;
     });
     await page.evaluate((id) => {
@@ -61,7 +64,7 @@ test("AI workspace saves and switches named connections and uses one model for t
 
     const historyToggle = page.getByRole("button", { name: "历史对话", exact: true });
     await expect(historyToggle).toHaveAttribute("aria-expanded", "false");
-    await expect(page.locator("#ai-conversation-history")).toHaveCount(0);
+    await expect(page.locator("#ai-conversation-history")).toBeHidden();
     await historyToggle.click();
     const historyDrawer = page.getByRole("navigation", { name: "历史对话" });
     await expect(historyDrawer).toBeVisible();
@@ -86,6 +89,17 @@ test("AI workspace saves and switches named connections and uses one model for t
     await expect(historyDrawer).toHaveCount(0);
     await expect(page.getByPlaceholder("描述你想要的图表…")).toBeFocused();
 
+    const chatInput = page.getByPlaceholder("描述你想要的图表…");
+    await historyToggle.click();
+    await historyDrawer.getByRole("button", { name: /草稿验证/ }).click();
+    await chatInput.fill("切换回来后还在的草稿");
+    await historyToggle.click();
+    await historyDrawer.getByRole("button", { name: /另一个对话/ }).click();
+    await expect(chatInput).toHaveValue("");
+    await historyToggle.click();
+    await historyDrawer.getByRole("button", { name: /草稿验证/ }).click();
+    await expect(chatInput).toHaveValue("切换回来后还在的草稿");
+
     await expect(page.getByRole("button", { name: "上传截图生成图表" })).toBeEnabled();
 
     if (process.env.DRAWSPACE_AI_EMPTY_SCREENSHOT) {
@@ -93,12 +107,18 @@ test("AI workspace saves and switches named connections and uses one model for t
     }
 
     await page.getByRole("button", { name: "AI 设置" }).click();
-    await expect(page.getByLabel("已保存的连接")).toBeVisible();
+    const connections = page.getByLabel("已保存的连接");
+    await expect(connections).toBeVisible();
+    const originalConnectionId = await connections.inputValue();
     await page.getByRole("button", { name: "新建连接" }).click();
     await page.getByLabel("连接名称").fill("云端测试");
     await page.getByLabel("模型服务地址").fill(modelBaseUrl);
     await page.getByLabel(/^API Key/).fill("e2e-key");
     await page.getByLabel("模型名称").fill("e2e-unified-model");
+    await connections.selectOption(originalConnectionId);
+    await connections.selectOption("");
+    await expect(page.getByLabel("连接名称")).toHaveValue("云端测试");
+    await expect(page.getByLabel("模型名称")).toHaveValue("e2e-unified-model");
     await page.getByRole("button", { name: "测试连接" }).click();
     await expect(page.getByRole("status")).toHaveText(/连接成功/);
     await page.getByRole("button", { name: "保存", exact: true }).click();
@@ -110,6 +130,14 @@ test("AI workspace saves and switches named connections and uses one model for t
     await page.getByRole("button", { name: "设为当前" }).click();
     await expect(page.getByRole("status")).toHaveText("已切换当前连接");
     await expect(page.getByLabel(/^API Key/)).toHaveValue("");
+    const activeConnectionId = await connections.inputValue();
+    await connections.selectOption(originalConnectionId);
+    await page.getByRole("button", { name: "删除连接", exact: true }).click();
+    const deleteConnection = page.getByRole("dialog", { name: "删除 AI 连接" });
+    await expect(deleteConnection).toContainText("历史对话仍会保留");
+    await deleteConnection.getByRole("button", { name: "取消" }).click();
+    await expect(connections).toHaveValue(originalConnectionId);
+    await connections.selectOption(activeConnectionId);
     if (process.env.DRAWSPACE_AI_SETTINGS_SCREENSHOT) {
       await page.screenshot({ path: process.env.DRAWSPACE_AI_SETTINGS_SCREENSHOT, fullPage: true });
     }

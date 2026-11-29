@@ -56,7 +56,10 @@ export function DocumentContextMenu({ document, position, selectedCount, onActio
     <div className="context-menu-layer" onMouseDown={onClose}>
       <div
         className="context-menu"
-        style={{ left: Math.min(position.x, window.innerWidth - 230), top: Math.min(position.y, window.innerHeight - menuItems.length * 42 - 20) }}
+        style={{
+          left: `clamp(8px, ${position.x}px, calc(100vw - 226px))`,
+          top: `clamp(8px, ${position.y}px, calc(100dvh - ${menuItems.length * 35 + 22}px))`
+        }}
         onMouseDown={(event) => event.stopPropagation()}
       >
         {menuItems.map(({ action, label, icon: Icon, danger }) => (

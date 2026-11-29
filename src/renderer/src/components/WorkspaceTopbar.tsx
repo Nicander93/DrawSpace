@@ -41,6 +41,7 @@ export function WorkspaceTopbar({
         <button
           type="button"
           aria-label="卡片视图"
+          aria-pressed={view === "grid"}
           className={view === "grid" ? "is-active" : ""}
           onClick={() => onViewChange("grid")}
         >
@@ -49,6 +50,7 @@ export function WorkspaceTopbar({
         <button
           type="button"
           aria-label="列表视图"
+          aria-pressed={view === "list"}
           className={view === "list" ? "is-active" : ""}
           onClick={() => onViewChange("list")}
         >

@@ -1,12 +1,23 @@
-import { FilePlus2, Upload } from "lucide-react";
+import type { DocumentFilter } from "@shared/types";
 
 interface EmptyStateProps {
-  isTrash?: boolean;
-  onCreate(): void;
-  onImport(): void;
+  filter: DocumentFilter;
+  search: string;
 }
 
-export function EmptyState({ isTrash = false, onCreate, onImport }: EmptyStateProps) {
+const emptyMessages: Record<DocumentFilter, readonly [string, string]> = {
+  home: ["还没有画布", "新建画布，或导入已有的 .excalidraw 文件。"],
+  all: ["这里还没有画布", "新建画布，或导入已有的 .excalidraw 文件。"],
+  recent: ["还没有最近打开的画布", "打开一个画布后，它就会出现在这里。"],
+  favorites: ["还没有收藏的画布", "点画布上的星标，就能在这里找到它。"],
+  trash: ["回收站是空的", "移入回收站的画布可以在这里恢复。"]
+};
+
+export function EmptyState({ filter, search }: EmptyStateProps) {
+  const [title, description] = search
+    ? ["没有匹配的画布", "试试其他关键词，或清除搜索。"]
+    : emptyMessages[filter];
+
   return (
     <div className="empty-state">
       <div className="empty-state__illustration">
@@ -16,24 +27,8 @@ export function EmptyState({ isTrash = false, onCreate, onImport }: EmptyStatePr
         </span>
         <span className="empty-pencil" />
       </div>
-      <h2>{isTrash ? "回收站是空的" : "这里还没有画布"}</h2>
-      <p>
-        {isTrash
-          ? "移入回收站的画布会暂时保留在这里。"
-          : "创建你的第一个画布，或者导入已有的 .excalidraw 文件。"}
-      </p>
-      {!isTrash && (
-        <div>
-          <button className="button button--primary" type="button" onClick={onCreate}>
-            <FilePlus2 size={17} />
-            新建画布
-          </button>
-          <button className="button" type="button" onClick={onImport}>
-            <Upload size={17} />
-            导入文件
-          </button>
-        </div>
-      )}
+      <h2>{title}</h2>
+      <p>{description}</p>
     </div>
   );
 }

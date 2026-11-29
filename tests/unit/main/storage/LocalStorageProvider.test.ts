@@ -30,6 +30,19 @@ describe("LocalStorageProvider", () => {
     );
   });
 
+  it("禁止覆盖时保留源文件和已经存在的目标文件", async () => {
+    const source = "待恢复.excalidraw";
+    const target = "现有.excalidraw";
+    await writeFile(resolve(workspacePath, source), "source");
+    await writeFile(resolve(workspacePath, target), "existing");
+
+    await expect(provider.move(source, target, { overwrite: false })).rejects.toMatchObject({
+      code: "EEXIST"
+    });
+    expect(await readFile(resolve(workspacePath, source), "utf8")).toBe("source");
+    expect(await readFile(resolve(workspacePath, target), "utf8")).toBe("existing");
+  });
+
   it("通过临时文件原子写入并返回版本", async () => {
     const result = await provider.write(
       "产品设计/首页.excalidraw",

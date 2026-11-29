@@ -6,7 +6,8 @@ import {
   FolderPlus,
   RefreshCw,
   Trash2,
-  Upload
+  Upload,
+  X
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -30,6 +31,7 @@ type DialogState =
   | { type: "rename"; document: CanvasDocument }
   | { type: "move"; document: CanvasDocument }
   | { type: "delete"; document: CanvasDocument }
+  | { type: "emptyTrash" }
   | { type: "createFolder" }
   | null;
 
@@ -83,25 +85,31 @@ export function WorkspacePage({ visible = true }: { visible?: boolean }) {
   const [dialog, setDialog] = useState<DialogState>(null);
   const [dialogValue, setDialogValue] = useState("");
   const [toast, setToast] = useState<string | null>(null);
+  const [trashedDocuments, setTrashedDocuments] = useState<CanvasDocument[]>([]);
+  const [undoingTrash, setUndoingTrash] = useState(false);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [openFailure, setOpenFailure] = useState<{
     document: CanvasDocument;
     message: string;
   } | null>(null);
-  const [restoreConflictDocument, setRestoreConflictDocument] =
-    useState<CanvasDocument | null>(null);
   const [batchMoveOpen, setBatchMoveOpen] = useState(false);
   const [currentFolder, setCurrentFolder] = useState<string | null>(null);
   const [selectedFolder, setSelectedFolder] = useState<string | null>(null);
 
   useEffect(() => {
+    setSearchDraft(useWorkspaceStore.getState().search);
+    setTrashedDocuments([]);
+  }, [workspace?.id]);
+
+  useEffect(() => {
+    if (searchDraft === search) return;
     const timer = window.setTimeout(() => {
       setSearch(searchDraft);
       void refresh();
     }, 180);
     return () => window.clearTimeout(timer);
-  }, [refresh, searchDraft, setSearch]);
+  }, [refresh, search, searchDraft, setSearch]);
 
   useEffect(() => {
     if (!toast) return;
@@ -195,18 +203,59 @@ export function WorkspacePage({ visible = true }: { visible?: boolean }) {
   }, [refresh]);
 
   const moveToTrash = useCallback(
-    async (document: CanvasDocument) => {
-      await window.desktopApi.documents.trash(document.id);
-      setSelectedDocumentId(null);
-      setToast(`“${document.name}”已移入回收站`);
+    async (documentsToTrash: CanvasDocument[]) => {
+      const workspaceId = documentsToTrash[0]?.workspaceId;
+      if (!workspaceId || workspaceId !== useWorkspaceStore.getState().workspace?.id) return;
+      const results = await Promise.allSettled(
+        documentsToTrash.map(async (document) => {
+          await window.desktopApi.documents.trash(document.id);
+          return document;
+        })
+      );
+      if (workspaceId !== useWorkspaceStore.getState().workspace?.id) return;
+      const moved = results.flatMap((result) => result.status === "fulfilled" ? [result.value] : []);
+      if (moved.length > 0) {
+        setSelectedDocumentId(null);
+        setTrashedDocuments((current) => [
+          ...current.filter((item) => item.workspaceId === workspaceId && !moved.some((document) => document.id === item.id)),
+          ...moved
+        ]);
+      }
+      if (moved.length < documentsToTrash.length) {
+        setToast(`${documentsToTrash.length - moved.length} 个画布未能移入回收站`);
+      }
       await refresh();
     },
     [refresh, setSelectedDocumentId]
   );
 
+  const undoTrash = async (): Promise<void> => {
+    if (undoingTrash) return;
+    setUndoingTrash(true);
+    try {
+      // Keep both files if another document has taken the original name.
+      const results = await Promise.allSettled(
+        trashedDocuments.map(async (document) => {
+          await window.desktopApi.documents.restore(document.id, "rename");
+          return document;
+        })
+      );
+      const restored = new Set(results.flatMap((result) => result.status === "fulfilled" ? [result.value] : []));
+      const restoredCount = restored.size;
+      setTrashedDocuments((current) => current.filter((document) => !restored.has(document)));
+      setToast(restoredCount === results.length
+        ? `已恢复 ${restoredCount} 个画布`
+        : `已恢复 ${restoredCount} 个画布，其余画布可重试或在回收站中查看`);
+      await refresh();
+    } finally {
+      setUndoingTrash(false);
+    }
+  };
+
   useEffect(() => {
     if (!visible) return undefined;
     const handleKeyboard = (event: KeyboardEvent): void => {
+      if (event.defaultPrevented || (event.target instanceof Element && event.target.closest("[role='dialog']"))) return;
       const isModifier = event.ctrlKey || event.metaKey;
       if (isModifier && event.key.toLowerCase() === "n") {
         event.preventDefault();
@@ -222,9 +271,16 @@ export function WorkspacePage({ visible = true }: { visible?: boolean }) {
         if (target?.matches("input, textarea, [contenteditable='true']")) return;
         event.preventDefault();
         selectAllDocuments();
-      } else if (event.key === "Delete" && activeDocument && !activeDocument.isDeleted) {
+      } else if (
+        event.key === "Delete" &&
+        activeDocument &&
+        !activeDocument.isDeleted &&
+        !(event.target instanceof Element && event.target.closest("input, textarea, [contenteditable]"))
+      ) {
         event.preventDefault();
-        void moveToTrash(activeDocument);
+        if (event.repeat) return;
+        const { documents, selectedDocumentIds } = useWorkspaceStore.getState();
+        void moveToTrash(documents.filter((document) => !document.isDeleted && selectedDocumentIds.includes(document.id)));
       } else if (event.key === "F2" && activeDocument && !activeDocument.isDeleted) {
         event.preventDefault();
         setDialogValue(activeDocument.name);
@@ -308,7 +364,7 @@ export function WorkspacePage({ visible = true }: { visible?: boolean }) {
       return;
     }
     if (action === "batchTrash") {
-      await trashSelectedDocuments();
+      await moveToTrash(selectedDocuments.filter((document) => !document.isDeleted));
       return;
     }
     if (action === "open") {
@@ -332,19 +388,14 @@ export function WorkspacePage({ visible = true }: { visible?: boolean }) {
       } else if (action === "export") {
         await window.desktopApi.documents.exportFile(contextDocument.id);
       } else if (action === "trash") {
-        await moveToTrash(contextDocument);
+        await moveToTrash([contextDocument]);
         return;
       } else if (action === "restore") {
-        if (
-          await window.desktopApi.documents.hasRestoreConflict(
-            contextDocument.id
-          )
-        ) {
-          setRestoreConflictDocument(contextDocument);
-          return;
-        }
-        await window.desktopApi.documents.restore(contextDocument.id);
-        setToast("画布已恢复");
+        const restored = await window.desktopApi.documents.restore(contextDocument.id, "rename");
+        setTrashedDocuments((current) => current.filter((document) => document.id !== restored.id));
+        setToast(restored.relativePath === contextDocument.originalRelativePath
+          ? "画布已恢复"
+          : `原位置已有同名画布，已保留两份并恢复为“${restored.name}”`);
       }
       await refresh();
     } catch (actionError) {
@@ -366,7 +417,13 @@ export function WorkspacePage({ visible = true }: { visible?: boolean }) {
         setToast("画布已移动");
       } else if (dialog.type === "delete") {
         await window.desktopApi.documents.deletePermanently(dialog.document.id);
+        setTrashedDocuments((current) => current.filter((document) => document.id !== dialog.document.id));
         setToast("画布已永久删除");
+      } else if (dialog.type === "emptyTrash") {
+        await window.desktopApi.documents.emptyTrash();
+        setSelectedDocumentId(null);
+        setTrashedDocuments([]);
+        setToast("回收站已清空");
       } else if (dialog.type === "createFolder") {
         const directory = currentFolder ? `${currentFolder}/${dialogValue.trim()}` : dialogValue.trim();
         await window.desktopApi.workspace.createDirectory(directory);
@@ -376,6 +433,7 @@ export function WorkspacePage({ visible = true }: { visible?: boolean }) {
       await refresh();
     } catch (dialogError) {
       setToast(dialogError instanceof Error ? dialogError.message : "操作失败");
+      if (dialog.type === "emptyTrash") await refresh();
     } finally {
       setSubmitting(false);
     }
@@ -420,17 +478,11 @@ export function WorkspacePage({ visible = true }: { visible?: boolean }) {
   const isHome = filter === "home" && !searchDraft;
   const isFolderView = filter === "all" && !searchDraft;
   const selectedDocuments = documents.filter((document) => selectedDocumentIds.includes(document.id));
+  const isPermanentDelete = dialog?.type === "delete" || dialog?.type === "emptyTrash";
 
   const toggleSelectedFavorites = async (): Promise<void> => {
     await Promise.all(selectedDocuments.filter((document) => !document.isDeleted).map((document) => window.desktopApi.documents.toggleFavorite(document.id)));
     setToast(`已更新 ${selectedDocuments.length} 个画布的收藏状态`);
-    await refresh();
-  };
-
-  const trashSelectedDocuments = async (): Promise<void> => {
-    await Promise.all(selectedDocuments.filter((document) => !document.isDeleted).map((document) => window.desktopApi.documents.trash(document.id)));
-    setSelectedDocumentId(null);
-    setToast(`已移入 ${selectedDocuments.length} 个画布到回收站`);
     await refresh();
   };
 
@@ -447,6 +499,7 @@ export function WorkspacePage({ visible = true }: { visible?: boolean }) {
       className={`document-card folder-card ${selectedFolder === directory ? "is-selected" : ""}`}
       key={directory}
       role="button"
+      aria-label={`打开文件夹：${directory}`}
       tabIndex={0}
       onClick={() => {
         setSelectedFolder(directory);
@@ -541,13 +594,11 @@ export function WorkspacePage({ visible = true }: { visible?: boolean }) {
                 </div>
                 <div className="page-heading__actions">
                   {filter === "trash" ? (
-                    total > 0 && (
+                    !loading && !error && total > 0 && (
                       <button
                         className="button button--danger-outline"
                         type="button"
-                        onClick={() => {
-                          void window.desktopApi.documents.emptyTrash().then(refresh);
-                        }}
+                        onClick={() => setDialog({ type: "emptyTrash" })}
                       >
                         <Trash2 size={16} />
                         清空回收站
@@ -619,11 +670,7 @@ export function WorkspacePage({ visible = true }: { visible?: boolean }) {
                 ))}
               </div>
             ) : displayedDocuments.length === 0 && folderEntries.length === 0 ? (
-              <EmptyState
-                isTrash={filter === "trash"}
-                onCreate={() => void createDocument(currentFolder ?? undefined)}
-                onImport={() => void importDocuments()}
-              />
+              error ? null : <EmptyState filter={filter} search={searchDraft} />
             ) : (
               <>
                 {view !== "grid" && isFolderView && folderEntries.length > 0 && (
@@ -725,28 +772,32 @@ export function WorkspacePage({ visible = true }: { visible?: boolean }) {
             dialog.type === "rename"
               ? "重命名画布"
               : dialog.type === "delete"
-                  ? "永久删除"
+                ? "永久删除"
+                : dialog.type === "emptyTrash"
+                  ? "清空回收站"
                   : "新建文件夹"
           }
-          onClose={() => setDialog(null)}
+          onClose={() => { if (!submitting) setDialog(null); }}
           footer={
             <>
-              <button className="button" type="button" onClick={() => setDialog(null)}>
+              <button className="button" type="button" disabled={submitting} onClick={() => setDialog(null)}>
                 取消
               </button>
               <button
                 className={`button ${
-                  dialog.type === "delete" ? "button--danger" : "button--primary"
+                  isPermanentDelete ? "button--danger" : "button--primary"
                 }`}
                 type="button"
-                disabled={submitting || (dialog.type !== "delete" && !dialogValue.trim())}
+                disabled={submitting || (!isPermanentDelete && !dialogValue.trim())}
                 onClick={() => void submitDialog()}
               >
                 {submitting
                   ? "处理中…"
                   : dialog.type === "delete"
                     ? "永久删除"
-                    : "确定"}
+                    : dialog.type === "emptyTrash"
+                      ? "清空回收站"
+                      : "确定"}
               </button>
             </>
           }
@@ -755,6 +806,8 @@ export function WorkspacePage({ visible = true }: { visible?: boolean }) {
             <p>
               “{dialog.document.name}”将被永久删除，此操作无法撤销。
             </p>
+          ) : dialog.type === "emptyTrash" ? (
+            <p>回收站中的所有画布都将被永久删除，此操作无法撤销。</p>
           ) : (
             <label className="field">
               <span>
@@ -824,63 +877,6 @@ export function WorkspacePage({ visible = true }: { visible?: boolean }) {
         </Modal>
       )}
 
-      {restoreConflictDocument && (
-        <Modal
-          title="恢复位置已有同名画布"
-          onClose={() => setRestoreConflictDocument(null)}
-          footer={
-            <>
-              <button
-                className="button"
-                type="button"
-                onClick={() => setRestoreConflictDocument(null)}
-              >
-                取消
-              </button>
-              <button
-                className="button"
-                type="button"
-                onClick={() => {
-                  void (async () => {
-                    await window.desktopApi.documents.restore(
-                      restoreConflictDocument.id,
-                      "rename"
-                    );
-                    setRestoreConflictDocument(null);
-                    setToast("画布已重命名并恢复");
-                    await refresh();
-                  })();
-                }}
-              >
-                重命名后恢复
-              </button>
-              <button
-                className="button button--danger"
-                type="button"
-                onClick={() => {
-                  void (async () => {
-                    await window.desktopApi.documents.restore(
-                      restoreConflictDocument.id,
-                      "overwrite"
-                    );
-                    setRestoreConflictDocument(null);
-                    setToast("原位置文件已被覆盖");
-                    await refresh();
-                  })();
-                }}
-              >
-                覆盖并恢复
-              </button>
-            </>
-          }
-        >
-          <p>
-            “{restoreConflictDocument.name}”的原位置已经存在同名文件。你可以保留两份，
-            或用回收站中的版本覆盖现有文件。
-          </p>
-        </Modal>
-      )}
-
       {isDraggingFile && (
         <div className="drop-overlay">
           <Upload size={36} />
@@ -888,7 +884,18 @@ export function WorkspacePage({ visible = true }: { visible?: boolean }) {
           <span>支持一个或多个 .excalidraw 文件</span>
         </div>
       )}
-      {toast && <div className="toast">{toast}</div>}
+      {toast && <div className="toast" role="status">{toast}</div>}
+      {workspace && trashedDocuments[0]?.workspaceId === workspace.id && (
+        <div className="toast toast--undo">
+          <span role="status">已将 {trashedDocuments.length} 个画布移入回收站</span>
+          <button type="button" disabled={undoingTrash} onClick={() => void undoTrash()}>
+            {undoingTrash ? "正在恢复…" : "撤销"}
+          </button>
+          <button type="button" aria-label="关闭提示" disabled={undoingTrash} onClick={() => setTrashedDocuments([])}>
+            <X size={16} />
+          </button>
+        </div>
+      )}
     </div>
   );
 }

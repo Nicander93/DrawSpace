@@ -59,6 +59,7 @@ test("Ctrl+S saves and a recent card reopens the canvas", async () => {
     await page.locator(".editor-workspace__back").click();
     await expect(page.locator(".workspace-page")).toBeVisible();
     const recentCard = page.locator(".document-card").filter({ hasText: saved.document.name });
+    await expect(recentCard.locator(".document-card__preview > img")).toHaveClass("is-loaded");
     await recentCard.click({ position: { x: 80, y: 80 } });
     await expect(recentCard.locator(".document-card__checkbox")).toBeChecked();
     await recentCard.locator(".document-card__checkbox").click();

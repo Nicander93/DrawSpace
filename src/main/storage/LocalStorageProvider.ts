@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { constants } from "node:fs";
 import {
   copyFile,
   mkdir,
@@ -261,10 +262,16 @@ export class LocalStorageProvider implements StorageProvider {
     return (await this.stat(relativePath)) !== null;
   }
 
-  async move(sourcePath: string, targetPath: string): Promise<void> {
+  async move(sourcePath: string, targetPath: string, options?: { overwrite?: boolean }): Promise<void> {
+    const absoluteSourcePath = this.resolvePath(sourcePath);
     const absoluteTargetPath = this.resolvePath(targetPath);
     await mkdir(dirname(absoluteTargetPath), { recursive: true });
-    await rename(this.resolvePath(sourcePath), absoluteTargetPath);
+    if (options?.overwrite === false) {
+      await copyFile(absoluteSourcePath, absoluteTargetPath, constants.COPYFILE_EXCL);
+      await unlink(absoluteSourcePath);
+      return;
+    }
+    await rename(absoluteSourcePath, absoluteTargetPath);
   }
 
   async copy(sourcePath: string, targetPath: string): Promise<void> {

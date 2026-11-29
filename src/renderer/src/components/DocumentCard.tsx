@@ -1,4 +1,5 @@
 import { FileWarning, Pin, Star } from "lucide-react";
+import { useState } from "react";
 import { PROTOCOL_SCHEME } from "@shared/brand";
 import type { CanvasDocument } from "@shared/types";
 import { DocumentQuickActions } from "./DocumentQuickActions";
@@ -40,6 +41,7 @@ export function DocumentCard({
   onContextMenu
 }: DocumentCardProps) {
   const thumbnailUrl = `${PROTOCOL_SCHEME}://thumbnail/${document.id}?v=${document.modifiedAt}`;
+  const [loadedThumbnail, setLoadedThumbnail] = useState<string>();
 
   const handleClick = (event: React.MouseEvent): void => {
     onSelect(event);
@@ -75,13 +77,16 @@ export function DocumentCard({
           onClick={(event) => event.stopPropagation()}
           onChange={onToggleSelection}
         />
-        <img
-          src={thumbnailUrl}
-          alt=""
-          onError={(event) => {
-            event.currentTarget.hidden = true;
-          }}
-        />
+        {document.thumbnailPath && (
+          <img
+            className={loadedThumbnail === thumbnailUrl ? "is-loaded" : undefined}
+            src={thumbnailUrl}
+            alt=""
+            loading="lazy"
+            decoding="async"
+            onLoad={() => setLoadedThumbnail(thumbnailUrl)}
+          />
+        )}
         <div className="document-card__placeholder" aria-hidden="true">
           <span className="sketch-note" />
           <span className="sketch-box sketch-box--one" />

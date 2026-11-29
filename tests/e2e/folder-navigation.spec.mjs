@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { _electron as electron, expect, test } from "@playwright/test";
 
-test("clicking a sidebar folder filters the workspace", async () => {
+test("opening a folder shows the canvases inside it", async () => {
   const workspacePath = await mkdtemp(resolve(tmpdir(), "drawspace-folder-e2e-"));
   const profilePath = await mkdtemp(resolve(tmpdir(), "drawspace-profile-e2e-"));
   let application;
@@ -19,12 +19,10 @@ test("clicking a sidebar folder filters the workspace", async () => {
       env: { ...process.env, DRAWSPACE_E2E_WORKSPACE: workspacePath }
     });
     const page = await application.firstWindow();
-    await expect(page.getByRole("button", { name: "打开文件夹：测试" })).toBeVisible();
+    await page.getByRole("button", { name: "全部画布", exact: true }).click();
+    await page.getByRole("button", { name: "打开文件夹：测试" }).dblclick();
 
-    await page.getByRole("button", { name: "打开文件夹：测试" }).click();
-
-    await expect(page.locator(".workspace-search input")).toHaveValue("测试");
-    await expect(page.getByRole("heading", { name: "搜索“测试”" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "测试", exact: true })).toBeVisible();
     await expect(page.locator(".document-card").filter({ hasText: "目录画布" })).toBeVisible();
   } finally {
     await application?.evaluate(({ app }) => app.exit(0)).catch(() => undefined);

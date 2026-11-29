@@ -45,7 +45,7 @@ export interface StorageProvider {
   ): Promise<StorageWriteResult>;
   stat(path: string): Promise<StorageEntry | null>;
   exists(path: string): Promise<boolean>;
-  move(sourcePath: string, targetPath: string): Promise<void>;
+  move(sourcePath: string, targetPath: string, options?: { overwrite?: boolean }): Promise<void>;
   copy(sourcePath: string, targetPath: string): Promise<void>;
   delete(path: string): Promise<void>;
   createDirectory(path: string): Promise<void>;

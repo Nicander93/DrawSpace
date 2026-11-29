@@ -1,7 +1,9 @@
 import { Check, PanelLeftClose, Pencil, Plus, Trash2, X } from "lucide-react";
+import { useLayoutEffect, useMemo, useRef } from "react";
 import type { AiSessionSummary } from "@shared/types";
 
 interface AiSessionSidebarProps {
+  open: boolean;
   sessions: AiSessionSummary[];
   activeSessionId?: string;
   renamingSessionId: string | null;
@@ -46,6 +48,7 @@ function formatTime(ts: number): string {
 }
 
 export function AiSessionSidebar({
+  open,
   sessions,
   activeSessionId,
   renamingSessionId,
@@ -59,10 +62,14 @@ export function AiSessionSidebar({
   onCreate,
   onClose
 }: AiSessionSidebarProps) {
-  const groups = groupSessions(sessions);
+  const groups = useMemo(() => groupSessions(sessions), [sessions]);
+  const closeButton = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (open) closeButton.current?.focus();
+  }, [open]);
 
   return (
-    <nav id="ai-conversation-history" className="ai-conversation-sidebar" aria-label="历史对话">
+    <nav id="ai-conversation-history" className="ai-conversation-sidebar" aria-label="历史对话" aria-hidden={!open} inert={!open}>
       <div className="ai-conversation-sidebar__header">
         <strong>历史对话</strong>
         <div className="ai-conversation-sidebar__header-actions">
@@ -71,7 +78,7 @@ export function AiSessionSidebar({
             <span>新建</span>
           </button>
           <button
-            autoFocus
+            ref={closeButton}
             className="ai-conversation-sidebar__close"
             type="button"
             aria-label="收起历史对话"

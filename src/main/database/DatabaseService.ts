@@ -414,13 +414,13 @@ export class DatabaseService {
     transaction();
   }
 
-  restoreFromTrash(documentId: string, relativePath: string): CanvasDocument {
+  restoreFromTrash(documentId: string, relativePath: string, name: string): CanvasDocument {
     const transaction = this.database.transaction(() => {
       this.database
         .prepare(
-          "UPDATE documents SET relative_path = ?, is_deleted = 0, modified_at = ? WHERE id = ?"
+          "UPDATE documents SET relative_path = ?, name = ?, is_deleted = 0, modified_at = ? WHERE id = ?"
         )
-        .run(relativePath, Date.now(), documentId);
+        .run(relativePath, name, Date.now(), documentId);
       this.database.prepare("DELETE FROM trash_records WHERE document_id = ?").run(documentId);
     });
     transaction();

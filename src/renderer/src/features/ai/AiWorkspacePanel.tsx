@@ -11,6 +11,7 @@ import { useEffect, useReducer, useRef, useState } from "react";
 import type { AiImageUpload, AiSessionDetail, AiSessionSummary, CanvasDocument } from "@shared/types";
 import type { AiCanvasBridge } from "./AiCanvasBridge";
 import { useAiWorkspaceStore } from "../../stores/aiWorkspaceStore";
+import { useWorkspaceStore } from "../../stores/workspaceStore";
 import { Modal } from "../../components/Modal";
 import { AiComposer, type AiComposerHandle } from "./components/AiComposer";
 import { AiSessionSidebar } from "./components/AiSessionSidebar";
@@ -70,13 +71,17 @@ export function AiWorkspacePanel({
   const [renameDraft, setRenameDraft] = useState("");
   const [deletingSession, setDeletingSession] = useState<AiSessionSummary | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
-  const draftTimerRef = useRef<number | undefined>(undefined);
+  const pendingDrafts = useRef(new Map<string, { value: string; timer: number }>());
+  const draftValues = useRef(new Map<string, string>());
+  const detailRequest = useRef(0);
   const composerRef = useRef<AiComposerHandle>(null);
+  const focusComposerOnLoad = useRef(false);
   const historyToggleRef = useRef<HTMLButtonElement>(null);
 
   const refreshSessions = async (): Promise<void> => {
     if (!workspaceId) return;
     const next = await window.desktopApi.ai.listSessions(workspaceId);
+    if (useWorkspaceStore.getState().workspace?.id !== workspaceId) return;
     setSessions(next);
     const persisted = useAiWorkspaceStore.getState().activeSessionIdByWorkspace[workspaceId];
     const selected = next.find((session) => session.id === persisted)?.id ?? next[0]?.id;
@@ -88,17 +93,30 @@ export function AiWorkspacePanel({
         workspaceId,
         sourceDocumentId: activeDocument?.id
       });
+      if (useWorkspaceStore.getState().workspace?.id !== workspaceId) return;
       setSessions([created]);
       setActiveSession(workspaceId, created.id);
     }
   };
 
-  const refreshDetail = async (sessionId = activeSessionId): Promise<void> => {
-    if (!sessionId) return;
-    const next = await window.desktopApi.ai.getSession(sessionId);
-    setDetail(next);
-    dispatchComposer({ type: "reset-after-send" });
-    dispatchComposer({ type: "set-draft", value: next.draftPrompt });
+  const isCurrentSession = (sessionId: string): boolean =>
+    Boolean(workspaceId &&
+      useWorkspaceStore.getState().workspace?.id === workspaceId &&
+      useAiWorkspaceStore.getState().activeSessionIdByWorkspace[workspaceId] === sessionId);
+
+  const refreshDetail = async (sessionId = activeSessionId, restoreDraft = false): Promise<void> => {
+    if (!sessionId || !isCurrentSession(sessionId)) return;
+    const request = ++detailRequest.current;
+    try {
+      const next = await window.desktopApi.ai.getSession(sessionId);
+      if (request !== detailRequest.current || !isCurrentSession(sessionId)) return;
+      setDetail(next);
+      if (restoreDraft) {
+        dispatchComposer({ type: "set-draft", value: draftValues.current.get(sessionId) ?? next.draftPrompt });
+      }
+    } catch (error) {
+      if (request === detailRequest.current && isCurrentSession(sessionId)) throw error;
+    }
   };
 
   useEffect(() => {
@@ -126,8 +144,11 @@ export function AiWorkspacePanel({
   }, [historyOpen, open, panelView]);
 
   useEffect(() => {
+    setDetail(null);
+    setPanelError(null);
+    dispatchComposer({ type: "reset-after-send" });
     if (!activeSessionId || !workspaceId) return;
-    void refreshDetail().catch((reason) =>
+    void refreshDetail(activeSessionId, true).catch((reason) =>
       setPanelError(getError(reason, "无法读取当前对话"))
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -138,7 +159,7 @@ export function AiWorkspacePanel({
       window.desktopApi.ai.onTurnUpdated((turn) => {
         if (turn.sessionId !== activeSessionId) return;
         setDetail((current) => {
-          if (!current) return current;
+          if (current?.id !== turn.sessionId) return current;
           const exists = current.turns.some((item) => item.id === turn.id);
           return {
             ...current,
@@ -148,7 +169,9 @@ export function AiWorkspacePanel({
           };
         });
         if (workspaceId) {
-          void window.desktopApi.ai.listSessions(workspaceId).then(setSessions).catch(() => undefined);
+          void window.desktopApi.ai.listSessions(workspaceId).then((next) => {
+            if (useWorkspaceStore.getState().workspace?.id === workspaceId) setSessions(next);
+          }).catch(() => undefined);
         }
       }),
     [activeSessionId, workspaceId]
@@ -156,41 +179,48 @@ export function AiWorkspacePanel({
 
   useEffect(
     () => () => {
-      if (draftTimerRef.current) window.clearTimeout(draftTimerRef.current);
       context.images.forEach((image) => URL.revokeObjectURL(image.previewUrl));
     },
     [context.images]
   );
 
   useEffect(() => {
-    if (!open || !pendingIntent) return;
+    const drafts = pendingDrafts.current;
+    return () => {
+      drafts.forEach(({ value, timer }, sessionId) => {
+        window.clearTimeout(timer);
+        void window.desktopApi.ai.updateSession({ sessionId, draftPrompt: value }).catch(() => undefined);
+      });
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!open || !pendingIntent || !detail || detail.id !== activeSessionId) return;
     const intent = consumePendingIntent();
     if (intent === "upload") {
       window.setTimeout(() => composerRef.current?.openFilePicker(), 0);
     } else if (intent === "explain-selection") {
       dispatchComposer({ type: "use-selection", enabled: true });
-      dispatchComposer({ type: "set-draft", value: "请解释当前选中图表的内容与逻辑" });
-      if (activeSessionId) {
-        void window.desktopApi.ai
-          .updateSession({
-            sessionId: activeSessionId,
-            draftPrompt: "请解释当前选中图表的内容与逻辑"
-          })
-          .catch(() => undefined);
-      }
+      updateDraft(draft || "请解释当前选中图表的内容与逻辑");
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, pendingIntent]);
+  }, [activeSessionId, detail, open, pendingIntent]);
 
   const updateDraft = (value: string): void => {
     dispatchComposer({ type: "set-draft", value });
     if (!activeSessionId) return;
-    if (draftTimerRef.current) window.clearTimeout(draftTimerRef.current);
-    draftTimerRef.current = window.setTimeout(() => {
+    draftValues.current.set(activeSessionId, value);
+    const previous = pendingDrafts.current.get(activeSessionId);
+    if (previous) window.clearTimeout(previous.timer);
+    const timer = window.setTimeout(() => {
       void window.desktopApi.ai
         .updateSession({ sessionId: activeSessionId, draftPrompt: value })
+        .then(() => {
+          if (pendingDrafts.current.get(activeSessionId)?.timer === timer) pendingDrafts.current.delete(activeSessionId);
+        })
         .catch(() => undefined);
     }, 350);
+    pendingDrafts.current.set(activeSessionId, { value, timer });
   };
 
   const createSession = async (): Promise<void> => {
@@ -222,9 +252,7 @@ export function AiWorkspacePanel({
       setSessions((items) =>
         items.map((item) => (item.id === updated.id ? updated : item))
       );
-      if (detail?.id === updated.id) {
-        setDetail((current) => (current ? { ...current, ...updated } : current));
-      }
+      setDetail((current) => current?.id === updated.id ? { ...current, ...updated } : current);
     } catch (reason) {
       setPanelError(getError(reason, "重命名失败"));
     } finally {
@@ -235,11 +263,16 @@ export function AiWorkspacePanel({
   const deleteSession = async (session: AiSessionSummary): Promise<void> => {
     try {
       await window.desktopApi.ai.deleteSession(session.id);
+      const pendingDraft = pendingDrafts.current.get(session.id);
+      if (pendingDraft) window.clearTimeout(pendingDraft.timer);
+      pendingDrafts.current.delete(session.id);
+      draftValues.current.delete(session.id);
       const remaining = sessions.filter((item) => item.id !== session.id);
       setSessions(remaining);
-      if (workspaceId && activeSessionId === session.id) {
+      if (workspaceId && isCurrentSession(session.id)) {
         setActiveSession(workspaceId, remaining[0]?.id);
         setDetail(null);
+        if (remaining.length === 0) await refreshSessions();
       }
     } catch (reason) {
       setPanelError(getError(reason, "删除对话失败"));
@@ -281,7 +314,7 @@ export function AiWorkspacePanel({
 
   const send = async (): Promise<void> => {
     const prompt = draft.trim();
-    if (!activeSessionId || !prompt || busy) return;
+    if (!activeSessionId || detail?.id !== activeSessionId || !prompt || busy) return;
     const selection = pendingSelection ? activeBridge?.getSelectionContext() : undefined;
     if (pendingSelection && !selection) {
       setPanelError("当前没有可参考的选区");
@@ -289,6 +322,7 @@ export function AiWorkspacePanel({
     }
     dispatchComposer({ type: "set-submitting", value: true });
     setPanelError(null);
+    let submitted = false;
     try {
       let selectionImage: AiImageUpload | undefined;
       if (pendingSelectionImage && activeBridge?.exportSelectionPreview) {
@@ -314,6 +348,11 @@ export function AiWorkspacePanel({
           : pendingSelection
             ? "extend_selection"
             : "create";
+      const pendingDraft = pendingDrafts.current.get(activeSessionId);
+      if (pendingDraft) {
+        window.clearTimeout(pendingDraft.timer);
+        pendingDrafts.current.delete(activeSessionId);
+      }
       await window.desktopApi.ai.generateTurn({
         sessionId: activeSessionId,
         prompt,
@@ -322,12 +361,22 @@ export function AiWorkspacePanel({
         selection,
         images
       });
-      dispatchComposer({ type: "reset-after-send" });
-      pendingImages.forEach((image) => URL.revokeObjectURL(image.previewUrl));
+      submitted = true;
+      draftValues.current.delete(activeSessionId);
+      if (isCurrentSession(activeSessionId)) {
+        dispatchComposer({ type: "reset-after-send" });
+        pendingImages.forEach((image) => URL.revokeObjectURL(image.previewUrl));
+      }
       await refreshSessions();
       await refreshDetail(activeSessionId);
     } catch (reason) {
-      setPanelError(getError(reason, "AI 图表生成失败"));
+      if (!submitted) {
+        draftValues.current.set(activeSessionId, draft);
+        await window.desktopApi.ai.updateSession({ sessionId: activeSessionId, draftPrompt: draft }).catch(() => undefined);
+      }
+      if (isCurrentSession(activeSessionId)) {
+        setPanelError(getError(reason, submitted ? "无法刷新 AI 对话" : "AI 图表生成失败"));
+      }
       await refreshDetail(activeSessionId).catch(() => undefined);
     } finally {
       dispatchComposer({ type: "set-submitting", value: false });
@@ -335,7 +384,7 @@ export function AiWorkspacePanel({
   };
 
   const repair = async (turnId: string, prompt: string, parseError?: string): Promise<void> => {
-    if (!activeSessionId || !parseError || busy) return;
+    if (!activeSessionId || detail?.id !== activeSessionId || !parseError || busy) return;
     dispatchComposer({ type: "set-submitting", value: true });
     setPanelError(null);
     try {
@@ -348,18 +397,24 @@ export function AiWorkspacePanel({
       await refreshSessions();
       await refreshDetail(activeSessionId);
     } catch (reason) {
-      setPanelError(getError(reason, "AI 修复失败"));
+      if (isCurrentSession(activeSessionId)) setPanelError(getError(reason, "AI 修复失败"));
     } finally {
       dispatchComposer({ type: "set-submitting", value: false });
     }
   };
 
-  const isGenerating = Boolean(detail?.turns.some((turn) => turn.status === "generating"));
+  const currentDetail = detail?.id === activeSessionId ? detail : null;
+  useEffect(() => {
+    if (!currentDetail || !focusComposerOnLoad.current) return;
+    focusComposerOnLoad.current = false;
+    composerRef.current?.focus();
+  }, [currentDetail]);
+  const isGenerating = Boolean(currentDetail?.turns.some((turn) => turn.status === "generating"));
   const selectionAvailable = Boolean(selectionSnapshot?.hasSelection);
   const showChat = panelView === "chat";
 
   return (
-    <aside className={`ai-workspace-panel ${open ? "is-open" : "is-closed"}`} aria-hidden={!open}>
+    <aside className={`ai-workspace-panel ${open ? "is-open" : "is-closed"}`} aria-hidden={!open} inert={!open}>
       <header className="ai-workspace-panel__header">
         <div className="ai-workspace-panel__identity">
           <span className="ai-workspace-panel__mark">
@@ -403,52 +458,63 @@ export function AiWorkspacePanel({
       </header>
       {showChat ? (
         <div className={`ai-workspace-panel__body ${historyOpen ? "has-history" : "no-history"}`}>
-          {historyOpen && (
-            <>
-              <button
-                className="ai-history-backdrop"
-                type="button"
-                aria-label="关闭历史对话"
-                tabIndex={-1}
-                onClick={() => {
-                  setHistoryOpen(false);
-                  window.setTimeout(() => historyToggleRef.current?.focus(), 0);
-                }}
-              />
-              <AiSessionSidebar
-                sessions={sessions}
-                activeSessionId={activeSessionId}
-                renamingSessionId={renamingSessionId}
-                renameDraft={renameDraft}
-                onClose={() => {
-                  setHistoryOpen(false);
-                  window.setTimeout(() => historyToggleRef.current?.focus(), 0);
-                }}
-                onSelect={(sessionId) => {
-                  if (workspaceId) setActiveSession(workspaceId, sessionId);
-                  setHistoryOpen(false);
-                  window.setTimeout(() => composerRef.current?.focus(), 0);
-                }}
-                onStartRename={(session) => {
-                  setRenamingSessionId(session.id);
-                  setRenameDraft(session.title);
-                }}
-                onRenameDraftChange={setRenameDraft}
-                onRename={(session) => void renameSession(session)}
-                onCancelRename={() => setRenamingSessionId(null)}
-                onDelete={setDeletingSession}
-                onCreate={() => {
-                  setHistoryOpen(false);
-                  void createSession();
-                  window.setTimeout(() => composerRef.current?.focus(), 0);
-                }}
-              />
-            </>
-          )}
+          <button
+            className="ai-history-backdrop"
+            type="button"
+            aria-label="关闭历史对话"
+            aria-hidden={!historyOpen}
+            inert={!historyOpen}
+            tabIndex={-1}
+            onClick={() => {
+              setHistoryOpen(false);
+              window.setTimeout(() => historyToggleRef.current?.focus(), 0);
+            }}
+          />
+          <AiSessionSidebar
+            open={historyOpen}
+            sessions={sessions}
+            activeSessionId={activeSessionId}
+            renamingSessionId={renamingSessionId}
+            renameDraft={renameDraft}
+            onClose={() => {
+              setHistoryOpen(false);
+              window.setTimeout(() => historyToggleRef.current?.focus(), 0);
+            }}
+            onSelect={(sessionId) => {
+              if (workspaceId) setActiveSession(workspaceId, sessionId);
+              setHistoryOpen(false);
+              if (sessionId === currentDetail?.id) composerRef.current?.focus();
+              else focusComposerOnLoad.current = true;
+            }}
+            onStartRename={(session) => {
+              setRenamingSessionId(session.id);
+              setRenameDraft(session.title);
+            }}
+            onRenameDraftChange={setRenameDraft}
+            onRename={(session) => void renameSession(session)}
+            onCancelRename={() => setRenamingSessionId(null)}
+            onDelete={setDeletingSession}
+            onCreate={() => {
+              setHistoryOpen(false);
+              focusComposerOnLoad.current = true;
+              void createSession();
+            }}
+          />
           <section className="ai-conversation-view">
             <div className="ai-turn-list">
-              {detail?.turns.length ? (
-                detail.turns.map((turn) => (
+              {!currentDetail ? (
+                <div className="ai-empty-state">
+                  <p role="status">{panelError ? "无法显示对话" : "正在读取对话…"}</p>
+                  {panelError && (
+                    <button className="button button--compact" type="button" onClick={() => {
+                      setPanelError(null);
+                      const retry = activeSessionId ? refreshDetail(activeSessionId, true) : refreshSessions();
+                      void retry.catch((error) => setPanelError(getError(error, "无法读取对话")));
+                    }}>重试</button>
+                  )}
+                </div>
+              ) : currentDetail.turns.length ? (
+                currentDetail.turns.map((turn) => (
                   <AiTurnMessage
                     key={turn.id}
                     turn={turn}
@@ -485,7 +551,7 @@ export function AiWorkspacePanel({
               ref={composerRef}
               draft={draft}
               busy={busy || isGenerating}
-              hasDetail={Boolean(detail)}
+              hasDetail={Boolean(currentDetail)}
               selectionAvailable={selectionAvailable}
               pendingSelection={pendingSelection}
               pendingSelectionImage={pendingSelectionImage}
@@ -512,10 +578,10 @@ export function AiWorkspacePanel({
               onRemoveImage={removeImage}
             />
             {panelError && (
-              <div className="ai-panel-error ai-panel-error--global">
+              <div className="ai-panel-error ai-panel-error--global" role="alert">
                 <AlertCircle size={15} />
                 <span>{panelError}</span>
-                <button type="button" onClick={() => setPanelError(null)}>
+                <button type="button" aria-label="关闭错误提示" onClick={() => setPanelError(null)}>
                   <X size={14} />
                 </button>
               </div>

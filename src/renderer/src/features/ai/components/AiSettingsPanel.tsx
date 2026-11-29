@@ -1,24 +1,42 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { AiConnectionInput, AiConnectionSettings, AiConnectionUpdate } from "@shared/types";
 import { aiConnectionInputSchema } from "@shared/schemas";
+import { Modal } from "../../../components/Modal";
 
 export function AiSettingsPanel() {
   const [settings, setSettings] = useState<AiConnectionSettings | null>(null);
   const [draft, setDraft] = useState<AiConnectionInput | null>(null);
   const [busy, setBusy] = useState<"testing" | "saving" | null>(null);
   const [notice, setNotice] = useState<{ success: boolean; message: string } | null>(null);
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const [confirmDelete, setConfirmDelete] = useState<{ id: string; name: string } | null>(null);
+  const drafts = useRef(new Map<string, AiConnectionInput>());
+  const newConnection = useRef<AiConnectionInput | null>(null);
 
   useEffect(() => {
+    let cancelled = false;
     void window.desktopApi.ai.getSettings().then((next) => {
+      if (cancelled) return;
       setSettings(next);
       setDraft(next.connections.find(({ id }) => id === next.activeId) ?? null);
     }).catch((error: unknown) => {
-      setNotice({ success: false, message: error instanceof Error ? error.message : "读取 AI 设置失败" });
+      if (!cancelled) setNotice({ success: false, message: error instanceof Error ? error.message : "读取 AI 设置失败" });
     });
-  }, []);
+    return () => { cancelled = true; };
+  }, [loadAttempt]);
 
   if (!settings || !draft) {
-    return <p role="status">{notice?.message ?? "正在加载 AI 设置…"}</p>;
+    return (
+      <div className="ai-settings-panel">
+        <p role="status">{notice?.message ?? "正在加载 AI 设置…"}</p>
+        {notice && (
+          <button className="button button--compact" type="button" onClick={() => {
+            setNotice(null);
+            setLoadAttempt((attempt) => attempt + 1);
+          }}>重试</button>
+        )}
+      </div>
+    );
   }
 
   const saved = settings.connections.find(({ id }) => id === draft.id);
@@ -28,13 +46,17 @@ export function AiSettingsPanel() {
     draft.timeoutMs !== saved.timeoutMs || draft.apiKey !== undefined;
 
   function selectConnection(id: string) {
-    const connection = settings?.connections.find((item) => item.id === id);
-    if (connection) setDraft(connection);
+    const connection = id ? settings?.connections.find((item) => item.id === id) : newConnection.current;
+    if (connection) setDraft(drafts.current.get(connection.id) ?? connection);
     setNotice(null);
   }
 
   function updateDraft(values: Partial<AiConnectionInput>) {
-    setDraft((current) => current ? { ...current, ...values } : current);
+    if (!draft) return;
+    const next = { ...draft, ...values };
+    if (newConnection.current?.id === draft.id) newConnection.current = next;
+    else drafts.current.set(draft.id, next);
+    setDraft(next);
     setNotice(null);
   }
 
@@ -43,9 +65,16 @@ export function AiSettingsPanel() {
     setNotice(null);
     try {
       const next = await window.desktopApi.ai.saveSettings(update);
+      if (update.action === "save") {
+        if (newConnection.current?.id === update.connection.id) newConnection.current = null;
+        drafts.current.delete(update.connection.id);
+      } else if (update.action === "delete") {
+        drafts.current.delete(update.id);
+        setConfirmDelete(null);
+      }
       setSettings(next);
       const id = update.action === "save" ? update.connection.id : next.activeId;
-      setDraft(next.connections.find((connection) => connection.id === id) ?? null);
+      setDraft(drafts.current.get(id) ?? next.connections.find((connection) => connection.id === id) ?? null);
       const message = { save: "连接已保存", activate: "已切换当前连接", delete: "连接已删除" }[update.action];
       setNotice({ success: true, message });
     } catch (error) {
@@ -82,23 +111,29 @@ export function AiSettingsPanel() {
         <label className="field">
           <span>已保存的连接</span>
           <select value={saved?.id ?? ""} onChange={(event) => selectConnection(event.target.value)}>
-            {!saved && <option value="" disabled>新连接（未保存）</option>}
+            {newConnection.current && <option value="">新连接（未保存）</option>}
             {settings.connections.map(({ id, name }) => (
               <option key={id} value={id}>{name}{id === settings.activeId ? "（当前）" : ""}</option>
             ))}
           </select>
         </label>
         <div className="ai-settings-panel__actions">
-          <button className="button button--compact" type="button" onClick={() => {
-            setDraft({ id: crypto.randomUUID(), name: "", baseUrl: "", model: "", temperature: 0.2, timeoutMs: 120_000 });
+          {saved && !newConnection.current && <button className="button button--compact" type="button" onClick={() => {
+            const connection = { id: crypto.randomUUID(), name: "", baseUrl: "", model: "", temperature: 0.2, timeoutMs: 120_000 };
+            newConnection.current = connection;
+            setDraft(connection);
             setNotice(null);
-          }}>新建连接</button>
+          }}>新建连接</button>}
+          {!saved && <button className="button button--compact" type="button" onClick={() => {
+            newConnection.current = null;
+            selectConnection(settings.activeId);
+          }}>取消新建</button>}
           {saved && saved.id !== settings.activeId && (
             <>
               <button className="button button--compact" type="button" disabled={dirty}
                 onClick={() => void save({ action: "activate", id: saved.id })}>设为当前</button>
               <button className="button button--compact" type="button" disabled={dirty}
-                onClick={() => void save({ action: "delete", id: saved.id })}>删除连接</button>
+                onClick={() => setConfirmDelete({ id: saved.id, name: saved.name })}>删除连接</button>
             </>
           )}
         </div>
@@ -150,12 +185,30 @@ export function AiSettingsPanel() {
           <button className="button button--compact" type="button" onClick={() => void submitDraft("test")}>
             {busy === "testing" ? "测试中…" : "测试连接"}
           </button>
-          <button className="button button--primary button--compact" type="button" onClick={() => void submitDraft("save")}>
+          <button className="button button--primary button--compact" disabled={!dirty} type="button" onClick={() => void submitDraft("save")}>
             {busy === "saving" ? "保存中…" : "保存"}
           </button>
         </div>
       </fieldset>
       {notice && <p role="status" className={`ai-settings-panel__status is-${notice.success ? "success" : "error"}`}>{notice.message}</p>}
+      {confirmDelete && (
+        <Modal
+          title="删除 AI 连接"
+          onClose={() => { if (!busy) setConfirmDelete(null); }}
+          footer={
+            <>
+              <button className="button" type="button" disabled={Boolean(busy)} onClick={() => setConfirmDelete(null)}>取消</button>
+              <button className="button button--danger" type="button" disabled={Boolean(busy)}
+                onClick={() => void save({ action: "delete", id: confirmDelete.id })}>
+                {busy ? "正在删除…" : "删除连接"}
+              </button>
+            </>
+          }
+        >
+          <p>将删除“{confirmDelete.name}”及其保存的 API Key。历史对话仍会保留。</p>
+          {notice && !notice.success && <p role="alert">{notice.message}</p>}
+        </Modal>
+      )}
     </div>
   );
 }

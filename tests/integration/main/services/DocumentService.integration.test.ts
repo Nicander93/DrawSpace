@@ -155,5 +155,6 @@ describe.skipIf(!hasSqliteRuntime)("DocumentService 本地工作区", () => {
 
     const restored = await documentService.restore(opened.document.id, "rename");
     expect(restored.relativePath).not.toBe(originalPath);
+    expect(restored.name).not.toBe(opened.document.name);
   });
 });

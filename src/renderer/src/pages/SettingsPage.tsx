@@ -14,7 +14,6 @@ import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { WindowControls } from "../components/WindowControls";
 import { useWorkspaceStore } from "../stores/workspaceStore";
-import { useAppCloseHandler } from "../features/lifecycle/AppCloseContext";
 import { useTheme } from "../features/theme/ThemeContext";
 import { AiSettingsPanel } from "../features/ai/components/AiSettingsPanel";
 type SettingsCategory = "general" | "ai";
@@ -24,9 +23,6 @@ export function SettingsPage() {
   const { workspace, chooseWorkspace } = useWorkspaceStore();
   const { preference, fontSize, setPreference, setFontSize } = useTheme();
   const [activeCategory, setActiveCategory] = useState<SettingsCategory>("general");
-  useAppCloseHandler((request) =>
-    window.desktopApi.lifecycle.respondToClose({ requestId: request.requestId, decision: "proceed" })
-  );
 
   return (
     <div className="settings-page">
@@ -87,6 +83,7 @@ export function SettingsPage() {
                   type="button"
                   key={value}
                   className={preference === value ? "is-active" : ""}
+                  aria-pressed={preference === value}
                   onClick={() => setPreference(value)}
                 >
                   <Icon size={21} />

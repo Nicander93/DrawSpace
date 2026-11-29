@@ -205,10 +205,11 @@ export function EditorPage({ documentId: embeddedDocumentId, isDraft = false, em
         document.id,
         await thumbnail.arrayBuffer()
       );
+      if (!document.thumbnailPath) await refreshWorkspace();
     } catch {
       return;
     }
-  }, [document]);
+  }, [document, refreshWorkspace]);
 
   const performSaveOnce = useCallback(
     async (force = false, snapshot?: SaveSnapshot): Promise<boolean> => {

@@ -20,6 +20,14 @@ import { useAiCanvasBridge } from "../features/ai/canvas/useAiCanvasBridge";
 
 interface EditorLocationState { initialContent?: DocumentContent; isDraft?: boolean }
 
+const saveStatusLabels = {
+  saved: "已保存",
+  saving: "正在保存",
+  dirty: "未保存",
+  conflict: "已创建冲突副本",
+  error: "保存失败"
+};
+
 export function EditorWorkspacePage({ visible = true }: { visible?: boolean }) {
   const { documentId } = useParams();
   const location = useLocation();
@@ -27,7 +35,8 @@ export function EditorWorkspacePage({ visible = true }: { visible?: boolean }) {
   const documents = useWorkspaceStore((state) => state.documents);
   const workspace = useWorkspaceStore((state) => state.workspace);
   const refreshWorkspace = useWorkspaceStore((state) => state.refresh);
-  const { tabs, activeDocumentId, openDocument, activateDocument, closeDocument, reorderTabs } = useEditorStore();
+  const { tabs, activeDocumentId, openDocument, activateDocument, reorderTabs } = useEditorStore();
+  const [openError, setOpenError] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [closeDialogOpen, setCloseDialogOpen] = useState(false);
   const [closeBusy, setCloseBusy] = useState(false);
@@ -76,24 +85,45 @@ export function EditorWorkspacePage({ visible = true }: { visible?: boolean }) {
   }, [documents]);
 
   useEffect(() => {
-    if (!documentId) return;
+    if (!visible || !documentId) return;
+    setOpenError(null);
+    const currentEditor = useEditorStore.getState();
+    if (currentEditor.tabs.some((tab) => tab.documentId === documentId)) {
+      if (currentEditor.activeDocumentId !== documentId) activateDocument(documentId);
+      return;
+    }
     const state = location.state as EditorLocationState | null;
-    const document = documents.find((item) => item.id === documentId);
+    const document = state?.initialContent?.document.id === documentId
+      ? state.initialContent.document
+      : documents.find((item) => item.id === documentId);
     if (document) {
       openDocument({ documentId: document.id, name: document.name, relativePath: document.relativePath, isFavorite: document.isFavorite, isDraft: state?.isDraft });
-      activateDocument(document.id);
       if (state?.isDraft) useEditorStore.getState().updateSaveStatus(document.id, "dirty");
       return;
     }
-    void window.desktopApi.documents.open(documentId).then((content) => {
-      void openTab(content.document, state?.initialContent ?? content, state?.isDraft);
-    });
-  }, [activateDocument, documentId, documents, location.state, openDocument, openTab]);
+    let cancelled = false;
+    void window.desktopApi.documents.open(documentId)
+      .then((content) => {
+        if (cancelled) {
+          void window.desktopApi.sessions.close(content.sessionId).catch(() => undefined);
+          return;
+        }
+        void openTab(content.document, content, state?.isDraft);
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) setOpenError(error instanceof Error ? error.message : "无法打开画布");
+      });
+    return () => { cancelled = true; };
+  }, [activateDocument, documentId, documents, location.state, openDocument, openTab, visible]);
 
-  useEffect(() => {
-    if (!visible) return;
-    if (activeDocumentId) navigate(`/editor/${activeDocumentId}`, { replace: true });
-  }, [activeDocumentId, navigate, visible]);
+  const removeTabs = useCallback((ids: string[]) => {
+    const editor = useEditorStore.getState();
+    ids.forEach(editor.closeDocument);
+    if (editor.activeDocumentId && ids.includes(editor.activeDocumentId)) {
+      const nextId = useEditorStore.getState().activeDocumentId;
+      navigate(nextId ? `/editor/${nextId}` : "/", { replace: true });
+    }
+  }, [navigate]);
 
   const activate = useCallback((id: string) => {
     if (activeDocumentId && activeDocumentId !== id) {
@@ -116,9 +146,9 @@ export function EditorWorkspacePage({ visible = true }: { visible?: boolean }) {
       return;
     }
     await Promise.all(ids.map((id) => closeHandlersRef.current.get(id)?.() ?? Promise.resolve()));
-    ids.forEach((id) => useEditorStore.getState().closeDocument(id));
+    removeTabs(ids);
     setTabMenu(null);
-  }, []);
+  }, [removeTabs]);
 
   useEffect(() => {
     if (!visible) return undefined;
@@ -207,28 +237,31 @@ export function EditorWorkspacePage({ visible = true }: { visible?: boolean }) {
     setCloseError(null);
     const targetTabs = closeIntent === "tabs"
       ? tabs.filter((tab) => pendingTabCloseIds?.includes(tab.documentId))
-      : tabs;
+      : closeDialogTabs;
     void Promise.all(targetTabs.map((tab) => window.desktopApi.recovery.discard(tab.documentId)))
       .then(() => Promise.all(targetTabs.map((tab) => discardHandlersRef.current.get(tab.documentId)?.() ?? Promise.resolve())))
-      .then(() => closeIntent === "workspace" ? undefined : Promise.all(targetTabs.map((tab) => closeHandlersRef.current.get(tab.documentId)?.() ?? Promise.resolve())))
+      .then(() => Promise.all(targetTabs.map((tab) => closeHandlersRef.current.get(tab.documentId)?.() ?? Promise.resolve())))
       .then(() => {
         if (closeIntent === "workspace") {
+          const editor = useEditorStore.getState();
+          targetTabs.forEach((tab) => editor.closeDocument(tab.documentId));
           setCloseDialogOpen(false);
           navigate("/");
           return;
         }
         if (closeIntent === "tabs") {
-          targetTabs.forEach((tab) => useEditorStore.getState().closeDocument(tab.documentId));
+          removeTabs(targetTabs.map((tab) => tab.documentId));
           setPendingTabCloseIds(null);
           setCloseDialogOpen(false);
           return;
         }
+        removeTabs(targetTabs.map((tab) => tab.documentId));
         const requestId = closeRequestIdRef.current;
         if (requestId) window.desktopApi.lifecycle.respondToClose({ requestId, decision: "proceed" });
       })
       .finally(() => setCloseBusy(false))
       .catch((error) => setCloseError(error instanceof Error ? error.message : "无法清理恢复快照"));
-  }, [closeBusy, closeIntent, navigate, pendingTabCloseIds, tabs]);
+  }, [closeBusy, closeDialogTabs, closeIntent, navigate, pendingTabCloseIds, removeTabs, tabs]);
 
   const saveAllAndExit = useCallback(() => {
     if (closeBusy) return;
@@ -242,7 +275,7 @@ export function EditorWorkspacePage({ visible = true }: { visible?: boolean }) {
         if (results.every(Boolean)) {
           if (closeIntent === "tabs") {
             return Promise.all(targetTabs.map((tab) => closeHandlersRef.current.get(tab.documentId)?.() ?? Promise.resolve()))
-              .then(() => targetTabs.forEach((tab) => useEditorStore.getState().closeDocument(tab.documentId)))
+              .then(() => removeTabs(targetTabs.map((tab) => tab.documentId)))
               .then(() => { setPendingTabCloseIds(null); setCloseDialogOpen(false); setCloseBusy(false); });
           }
           if (closeIntent === "workspace") {
@@ -259,7 +292,7 @@ export function EditorWorkspacePage({ visible = true }: { visible?: boolean }) {
         setCloseError("部分画布保存失败，请重试或选择放弃修改。");
       })
       .catch((error) => setCloseError(error instanceof Error ? error.message : "保存失败"));
-  }, [closeAllSessions, closeBusy, closeIntent, navigate, pendingTabCloseIds, tabs]);
+  }, [closeAllSessions, closeBusy, closeIntent, navigate, pendingTabCloseIds, removeTabs, tabs]);
 
   const cancelExit = useCallback(() => {
     if (closeBusy) return;
@@ -345,13 +378,13 @@ export function EditorWorkspacePage({ visible = true }: { visible?: boolean }) {
         {activeTab && (
           <div
             className={`editor-workspace__save-status editor-workspace__save-status--${activeTab.saveStatus}`}
-            title={activeTab.saveError ?? undefined}
+            title={activeTab.saveError ?? saveStatusLabels[activeTab.saveStatus]}
           >
             {activeTab.saveStatus === "saving" && <LoaderCircle size={13} className="is-spinning" />}
             {activeTab.saveStatus === "dirty" && <Circle size={10} fill="currentColor" />}
             {(activeTab.saveStatus === "error" || activeTab.saveStatus === "conflict") && <FileWarning size={13} />}
             {activeTab.saveStatus === "saved" && <Check size={13} />}
-            <span>{activeTab.saveStatus === "saved" ? "已保存" : activeTab.saveStatus === "saving" ? "正在保存" : activeTab.saveStatus === "dirty" ? "未保存" : activeTab.saveStatus === "conflict" ? "已创建冲突副本" : "保存失败"}</span>
+            <span aria-live="polite">{saveStatusLabels[activeTab.saveStatus]}</span>
             {activeTab.saveStatus === "error" && (
               <button
                 type="button"
@@ -369,10 +402,11 @@ export function EditorWorkspacePage({ visible = true }: { visible?: boolean }) {
         <div className="editor-document-host">
           {tabs.map((tab) => (
             <div className={`editor-document-pane ${tab.documentId === activeDocumentId ? "is-active" : ""}`} inert={tab.documentId !== activeDocumentId ? true : undefined} key={tab.documentId}>
-              <EditorPage documentId={tab.documentId} isDraft={tab.isDraft} embedded active={tab.documentId === activeDocumentId} registerSave={registerSave} registerClose={registerClose} registerDiscard={registerDiscard} onClose={() => closeDocument(tab.documentId)} aiPanelOpen={aiPanelOpen} registerAiBridge={registerAiBridge} />
+              <EditorPage documentId={tab.documentId} isDraft={tab.isDraft} embedded active={visible && tab.documentId === activeDocumentId} registerSave={registerSave} registerClose={registerClose} registerDiscard={registerDiscard} onClose={() => removeTabs([tab.documentId])} aiPanelOpen={aiPanelOpen} registerAiBridge={registerAiBridge} />
             </div>
           ))}
-          {tabs.length === 0 && <div className="editor-empty"><p>还没有打开的画布</p><button className="button button--primary" type="button" onClick={() => setPickerOpen(true)}>打开画布</button></div>}
+          {openError && <div className="editor-empty" role="alert"><p>{openError}</p><button className="button" type="button" onClick={() => navigate("/")}>返回工作区</button></div>}
+          {!openError && tabs.length === 0 && <div className="editor-empty"><p>正在打开画布…</p></div>}
         </div>
         <AiWorkspacePanel open={aiPanelOpen} workspaceId={workspace?.id} activeDocument={activeTab ? documents.find((document) => document.id === activeTab.documentId) : null} activeBridge={activeAiBridge} onClose={closeAiPanel} />
       </div>

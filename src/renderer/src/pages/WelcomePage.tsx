@@ -1,4 +1,4 @@
-import { FolderOpen, Plus } from "lucide-react";
+import { FolderOpen } from "lucide-react";
 import type { Workspace } from "@shared/types";
 import { Brand } from "../components/Brand";
 import { WindowControls } from "../components/WindowControls";
@@ -32,26 +32,16 @@ export function WelcomePage({ unavailableWorkspace }: WelcomePageProps) {
             type="button"
             onClick={() => void chooseWorkspace()}
           >
-            <span><Plus size={23} /></span>
+            <span><FolderOpen size={23} /></span>
             <div>
               <strong>打开工作区</strong>
-              <small>选择本地文件夹</small>
+              <small>{unavailableWorkspace ? "选择新位置或其他文件夹" : "选择本地文件夹"}</small>
             </div>
           </button>
           {unavailableWorkspace && (
-            <button
-              className="welcome-option"
-              type="button"
-              onClick={() => void chooseWorkspace()}
-            >
-              <span><FolderOpen size={23} /></span>
-              <div>
-                <strong>重新定位工作区</strong>
-                <small title={unavailableWorkspace.rootPath}>
-                  原路径：{unavailableWorkspace.rootPath}
-                </small>
-              </div>
-            </button>
+            <small className="welcome-original-path" title={unavailableWorkspace.rootPath}>
+              原路径：{unavailableWorkspace.rootPath}
+            </small>
           )}
         </div>
         {error && <div className="welcome-error">{error}</div>}
